@@ -73,7 +73,7 @@
 
   async function render(v) {
     await (document.fonts && document.fonts.load ? Promise.all([document.fonts.load(`400 20px "IBM Plex Sans Arabic"`), document.fonts.load(`700 20px "IBM Plex Sans Arabic"`)]).catch(() => {}) : 0);
-    const [logoS, logoC, sign] = await Promise.all([loadImg(v.school.logo), loadImg("img/msc.png"), (window.NABD_SIGN ? loadImg(window.NABD_SIGN) : Promise.resolve(null))]);
+    const [logoS, logoC, sign] = await Promise.all([loadImg(v.school.logo), loadImg("msc.png"), (window.NABD_SIGN ? loadImg(window.NABD_SIGN) : Promise.resolve(null))]);
     const d = new Doc(); const T = v.tool;
     const small = doc => { /* running header on later pages */
       if (logoS) doc.g.drawImage(logoS, M, 30, 60 * logoS.width / logoS.height, 60);

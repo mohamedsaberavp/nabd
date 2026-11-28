@@ -1,7 +1,7 @@
 {
 const SCHOOLS = {
-  amjad: { key: "amjad", short: "Al-Amjad", name: "Al-Amjad International School", logo: "img/amjad.png", acc: "#1597cf" },
-  nahda: { key: "nahda", short: "Al-Nahda", name: "Al-Nahda International School", logo: "img/nahda.png", acc: "#1b84a6" }
+  amjad: { key: "amjad", short: "Al-Amjad", name: "Al-Amjad International School", logo: "amjad.png", acc: "#1597cf" },
+  nahda: { key: "nahda", short: "Al-Nahda", name: "Al-Nahda International School", logo: "nahda.png", acc: "#1b84a6" }
 };
 const GS = "Google Sheets", GM = "Gmail";
 const TOOLS = window.NABD_TOOLS;
