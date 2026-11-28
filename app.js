@@ -245,6 +245,8 @@ function summary(V) {
   return { s5, mean, text: vs.length ? `S ${c(3)} · C ${c(2)} · E ${c(1)} (${vs.length} observed)` : "",
     cells: [[T.rtl ? "Strong (ق)" : "Strong", c(3)], [T.rtl ? "Consistent (م)" : "Consistent", c(2)], [T.rtl ? "Emerging (ن)" : "Emerging", c(1)], ["Tracker score", s5 == null ? "–" : s5 + "/5"]] };
 }
+const mins = t => t ? Math.max(1, Math.round((Date.now() - t) / 60000)) : 0;
+setInterval(() => { const el = document.getElementById("timer"); const o = st.view === "walk" ? st.W : st.V; if (el && o && o.startedAt) el.textContent = `\u23f1 ${st.view === "walk" ? "In the room" : "Observing"} for ${mins(o.startedAt)} min \u00b7 started ${new Date(o.startedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`; }, 20000);
 function save() { try { localStorage.setItem("nabd.V", JSON.stringify(st.V)); localStorage.setItem("nabd.W", JSON.stringify(st.W)); } catch (e) { } }
 function setPath(o, path, v) { const p = path.split("."); let x = o; for (let i = 0; i < p.length - 1; i++) { x[p[i]] = x[p[i]] || {}; x = x[p[i]]; } x[p[p.length - 1]] = v; }
 function getPath(o, path) { return path.split(".").reduce((x, k) => x == null ? x : x[k], o); }
@@ -269,10 +271,12 @@ function renderVisit() {
     <div class="sel" style="grid-template-columns:1fr 1fr">${fld(V, "period", "Period / time", "text", "Period 3")}${fld(V, "grade", "Grade / class", "text", (t.classes || "").split(",")[0])}</div>
     ${fld(V, "subject", "Subject", "text", t.subject || "")}
     ${fld(V, "topic", "Lesson topic", "text")}
-    ${T.extraFields ? `<div class="sel" style="grid-template-columns:1fr 1fr">${T.extraFields.map(([k, l]) => fld(V, "extra." + k, l)).join("")}</div>` : ""}</div>`;
+    ${T.extraFields ? `<div class="sel" style="grid-template-columns:1fr 1fr">${T.extraFields.filter(([k]) => k !== "duration").map(([k, l]) => fld(V, "extra." + k, l)).join("")}</div>` : ""}
+    <p class="small mut">The observation time is measured automatically: it starts when you tap Next and stops when you move to the debrief.</p></div>`;
   } else if (V.step === 1) {
+    body = `<div class="status" id="timer">\u23f1 Observing for ${mins(V.startedAt)} min \u00b7 started ${new Date(V.startedAt || Date.now()).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</div>`;
     if (T.kind === "rubric") {
-      body = `<div class="card"><p class="small mut" style="margin-top:0">Rate observed practice only. N/O = no fair opportunity (not scored). Tap a level to see its descriptor.</p>
+      body += `<div class="card"><p class="small mut" style="margin-top:0">Rate observed practice only. N/O = no fair opportunity (not scored). Tap a level to see its descriptor.</p>
       ${T.items.map(it => { const r = V.data.ratings[it.n]; const ev = V.data.ev[it.n] || [];
         return `<div class="ind"><h3>${it.n}. ${esc(it.title)}</h3><div class="small mut">${esc(it.domain)} · ${esc(it.look)}</div>
         ${scaleBtns(T, it.n, r)}${r > 0 ? `<div class="lv">Level ${r}: ${esc(it.r[r - 1])}</div>` : ""}
@@ -280,7 +284,7 @@ function renderVisit() {
         <textarea data-bind="data.notes.${it.n}" placeholder="Evidence note: minute, teacher action, learner response" style="margin-top:6px;min-height:56px">${esc(V.data.notes[it.n] || "")}</textarea></div>`; }).join("")}</div>`;
     } else {
       const rt = T.rtl ? ' class="rtl"' : "";
-      body = `<div${rt}><div class="card"><h2 style="margin-top:0">${T.rtl ? "محور الزيارة" : "Visit focus"}</h2><div class="chips">${T.focus.map(f => `<button class="chip" data-act="focus" data-v="${esc(f)}" aria-pressed="${V.data.focus.includes(f)}">${esc(f)}</button>`).join("")}</div></div>
+      body += `<div${rt}><div class="card"><h2 style="margin-top:0">${T.rtl ? "محور الزيارة" : "Visit focus"}</h2><div class="chips">${T.focus.map(f => `<button class="chip" data-act="focus" data-v="${esc(f)}" aria-pressed="${V.data.focus.includes(f)}">${esc(f)}</button>`).join("")}</div></div>
       <div class="card"><h2 style="margin-top:0">${T.rtl ? "لقطة ما قبل الزيارة" : "Pre-visit snapshot"}</h2>${T.pre.map(([k, l, q]) => fld(V, "data.pre." + k, l + " — " + q, "area")).join("")}</div>
       ${T.groups.map(g => `<div class="card"><h2 style="margin-top:0">${esc(g.name)}</h2><p class="small mut">${esc(T.scaleNote)}</p>${g.items.map(it => `<div class="ind"><h3>${esc(it.title)}</h3><div class="small mut">${esc(it.look)}</div>${scaleBtns(T, it.k, V.data.ratings[it.k])}<textarea data-bind="data.notes.${it.k}" placeholder="${T.rtl ? "الشواهد والملاحظات" : "Evidence and notes"}" style="min-height:56px">${esc(V.data.notes[it.k] || "")}</textarea></div>`).join("")}</div>`).join("")}
       <div class="card"><h2 style="margin-top:0">${T.rtl ? "صوت الطلاب" : "Student voice"}</h2><div class="chips">${T.voice.map(f => `<button class="chip" data-act="voice" data-v="${esc(f)}" aria-pressed="${V.data.voice.includes(f)}">${esc(f)}</button>`).join("")}</div>${fld(V, "data.voiceText", T.voiceLabel, "area")}</div></div>`;
@@ -289,7 +293,7 @@ function renderVisit() {
     const sm = summary(V); const p = V.plan;
     const opts = (list, cur) => `<option value="">— keep tracker value —</option>` + list.map(o => `<option${o === cur ? " selected" : ""}>${esc(o)}</option>`).join("");
     body = `<div class="card"><h2 style="margin-top:0">Summary</h2><div class="kpis">${sm.cells.map(([l, v]) => `<div class="kpi"><b>${esc(v)}</b><span>${esc(l)}</span></div>`).join("")}</div><p class="small mut">Tracker score goes to Classroom Observation (1–5) in the Weekly Evaluation for ${esc(V.week.slice(0, 3))}.</p></div>
-    <div class="card${T.rtl ? " rtl" : ""}"><h2 style="margin-top:0">${T.kind === "dl" ? (T.rtl ? "الحوار المهني بعد الزيارة" : "Post-visit conversation") : "Debrief"}</h2>${T.debrief.map(([k, l]) => fld(V, "data.debrief." + k, l, "area")).join("")}${fld(V, "followUp", "Follow-up date", "date")}</div>
+    <div class="card${T.rtl ? " rtl" : ""}"><h2 style="margin-top:0">${T.kind === "dl" ? (T.rtl ? "الحوار المهني بعد الزيارة" : "Post-visit conversation") : "Debrief"}</h2>${T.debrief.map(([k, l]) => fld(V, "data.debrief." + k, l, "area")).join("")}<div class="sel" style="grid-template-columns:1fr 1fr">${fld(V, "extra.duration", "Observation duration (measured)")}${fld(V, "followUp", "Follow-up date", "date")}</div></div>
     <div class="card"><h2 style="margin-top:0">Development plan</h2>
     <p class="small mut">Nabd drafts a plan from the lowest-rated indicator and your tracker's own lists, and writes the email in the teacher's language. Edit anything before sending.</p>
     <button class="btn green" data-act="plan">${p ? "Redraft the plan" : "Recommend a development plan"}</button>${st.msg.plan ? `<div class="status ${st.msg.planErr ? "err" : ""}">${esc(st.msg.plan)}</div>` : ""}
@@ -311,7 +315,7 @@ function finishPanel(V, t, kind) {
   const m = st.msg;
   const line = (k) => m[k] ? `<div class="status ${m[k + "Err"] ? "err" : "ok"}">${esc(m[k])}</div>` : "";
   return `<div class="card"><h2 style="margin-top:0">Report</h2>
-    ${!st.pdf && !st.building && !st.pdfErr ? (setTimeout(() => buildPdf(V), 0), "") : ""}${st.pdf ? `<div class="pages">${st.pdf.previews.map((u, i) => `<img src="${u}" alt="Report page ${i + 1}">`).join("")}</div><p class="small mut">${st.pdf.pages} page${st.pdf.pages > 1 ? "s" : ""} · ${(st.pdf.blob.size / 1024).toFixed(0)} KB PDF with both logos, your name, position and signature.</p>` : `<p class="mut">Building the PDF…</p>`}</div>
+    ${!st.pdf && !st.building && !st.pdfErr ? (setTimeout(() => buildPdf(V), 0), "") : ""}${st.pdf ? `<div class="pages">${st.pdf.previews.map((u, i) => `<img src="${u}" alt="Report page ${i + 1}" data-act="savepdf">`).join("")}</div><p class="small mut">Tap a page to open the full PDF. ${st.pdf.pages} page${st.pdf.pages > 1 ? "s" : ""} · ${(st.pdf.blob.size / 1024).toFixed(0)} KB PDF with both logos, your name, position and signature.</p>` : `<p class="mut">Building the PDF…</p>`}</div>
   <div class="card"><h2 style="margin-top:0">1 · Update the teacher tracker</h2>
     <p class="small mut">${kind === "visit" ? "Classroom Observation score, Class Visits +1, Strength / Area / Action, matching checklist items, and a row in the Visit Log." : "Walkthroughs +1, the checked look-fors in the Weekly Checklist, and a row in the Visit Log."} Week ${esc(V.week)}.</p>
     <button class="btn" data-act="tracker"${V.done.tracker ? " disabled" : ""}>${V.done.tracker ? "Tracker updated ✓" : "Update tracker & save"}</button>${line("tracker")}</div>
@@ -328,7 +332,7 @@ function finishPanel(V, t, kind) {
 /* ---------- walkthrough ---------- */
 function newWalk(name) {
   const d = st.data[st.school];
-  st.W = { id: "w" + Date.now(), school: st.school, teacher: name, toolId: "walk", week: d.current, date: iso(new Date()), period: "", grade: "", topic: "", extra: { minutes: "10" },
+  st.W = { id: "w" + Date.now(), school: st.school, teacher: name, toolId: "walk", week: d.current, date: iso(new Date()), period: "", grade: "", topic: "", startedAt: Date.now(), extra: { minutes: "" },
     data: { ratings: {}, notes: {}, focus: [], pre: {}, voice: [], debrief: {} }, followUp: "", step: 0, done: {} };
   autoSession(st.W); st.pdf = null; st.pdfErr = 0; st.msg = {}; st.view = "walk"; save(); render();
 }
@@ -336,7 +340,7 @@ function renderWalk() {
   const W = st.W; const d = st.data[W.school]; const t = teacherOf(W);
   const head = `<div class="row" style="justify-content:space-between"><button class="chip" data-act="wcancel">✕ Close</button><span class="small mut">Walkthrough</span></div><h1${dir(t.name)}>${esc(t.name)}</h1><p class="mut small">${esc(t.subject || "")} · ${esc(SCHOOLS[W.school].short)}</p>`;
   if (W.step === 1) { view.innerHTML = head + finishPanel(W, t, "walk"); return; }
-  view.innerHTML = head + `<div class="card"><div class="sel" style="grid-template-columns:1fr 1fr"><div><label class="f" for="wwk">Tracker week</label><select id="wwk" data-bind="week">${d.weeks.map(w => `<option${w.code === W.week ? " selected" : ""}>${esc(w.code)}</option>`).join("")}</select></div>${fld(W, "date", "Date", "date")}${fld(W, "grade", "Class", "text", (t.classes || "").split(",")[0])}${fld(W, "extra.minutes", "Minutes in room", "number")}</div>${sessionPicker(W)}</div>
+  view.innerHTML = head + `<div class="status" id="timer">\u23f1 In the room for ${mins(W.startedAt)} min \u00b7 started ${new Date(W.startedAt || Date.now()).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</div><div class="card"><div class="sel" style="grid-template-columns:1fr 1fr"><div><label class="f" for="wwk">Tracker week</label><select id="wwk" data-bind="week">${d.weeks.map(w => `<option${w.code === W.week ? " selected" : ""}>${esc(w.code)}</option>`).join("")}</select></div>${fld(W, "date", "Date", "date")}${fld(W, "grade", "Class", "text", (t.classes || "").split(",")[0])}${fld(W, "extra.minutes", "Minutes in room (auto if empty)", "number")}</div>${sessionPicker(W)}</div>
   <div class="card"><h2 style="margin-top:0">Look-fors</h2><p class="small mut">Each answer is written to the matching item in this week's Weekly Checklist. Leave — for anything you didn't see.</p>
   ${WALK_TOOL.groups[0].items.map(it => `<div class="ind"><h3>${esc(it.title)}</h3>${scaleBtns(WALK_TOOL, it.k, W.data.ratings[it.k])}</div>`).join("")}</div>
   <div class="card">${fld(W, "data.debrief.praise", "What went well", "area")}${fld(W, "data.debrief.next", "One next step", "area")}</div>
@@ -346,7 +350,7 @@ function renderWalk() {
 /* ---------- report / pdf ---------- */
 function reportModel(V) {
   const t = teacherOf(V); const S = SCHOOLS[V.school]; const T = V.toolId === "walk" ? WALK_TOOL : tool(V);
-  const extra = T.extraFields ? T.extraFields.map(([k, l]) => [l, V.extra[k]]).filter(x => x[1]) : (V.toolId === "walk" ? [["Minutes in room", V.extra.minutes]] : []);
+  const extra = T.extraFields ? T.extraFields.map(([k, l]) => [l, V.extra[k]]).filter(x => x[1]) : (V.toolId === "walk" ? [["Minutes in room", V.extra.minutes]] : (V.extra.duration ? [["Observation duration", V.extra.duration]] : []));
   return { school: S, teacher: t, tool: T, title: V.toolId === "walk" ? "Walkthrough Report" : "Classroom Visit Report", subject: V.subject || t.subject, grade: V.grade, dateText: nice(V.date), period: V.period, week: V.week, topic: V.topic, extra,
     data: V.data, summary: summary(V), followUpText: V.followUp ? nice(V.followUp) : "", plan: V.plan };
 }
@@ -518,8 +522,10 @@ view.addEventListener("click", async e => {
     else if (a === "ev" || a === "focus" || a === "voice") {
       const list = a === "ev" ? (V.data.ev[b.dataset.k] = V.data.ev[b.dataset.k] || []) : V.data[a]; const v = b.dataset.v; const i = list.indexOf(v); i < 0 ? list.push(v) : list.splice(i, 1); save(); render();
     }
-    else if (a === "vstep") { V.step = Math.max(0, Math.min(3, V.step + +b.dataset.v)); if (V.step === 3) { st.pdf = null; st.pdfErr = 0; } save(); render(); window.scrollTo(0, 0); }
-    else if (a === "wnext") { V.step = 1; st.pdf = null; st.pdfErr = 0; save(); render(); window.scrollTo(0, 0); }
+    else if (a === "vstep") { const from = V.step; V.step = Math.max(0, Math.min(3, V.step + +b.dataset.v));
+      if (from === 0 && V.step === 1 && !V.startedAt) V.startedAt = Date.now();
+      if (from === 1 && V.step === 2 && V.startedAt && !V.durationSet) { V.extra.duration = mins(V.startedAt) + " min"; V.durationSet = true; } if (V.step === 3) { st.pdf = null; st.pdfErr = 0; } save(); render(); window.scrollTo(0, 0); }
+    else if (a === "wnext") { if (!V.extra.minutes && V.startedAt) V.extra.minutes = String(mins(V.startedAt)); V.step = 1; st.pdf = null; st.pdfErr = 0; save(); render(); window.scrollTo(0, 0); }
     else if (a === "vcancel" || a === "wcancel" || a === "vdone") { if (a === "vdone" || !V || V.done.tracker || !Object.keys(V.data.ratings).length || b.dataset.sure) { if (st.view === "walk") st.W = null; else st.V = null; st.pdf = null; st.msg = {}; save(); st.view = st.teacher ? "profile" : "home"; render(); } else { b.dataset.sure = 1; b.textContent = "Discard? Tap again"; } }
     else if (a === "sess") { const x = sessions(V)[+b.dataset.i]; if (x) { useSession(V, x); save(); render(); } }
     else if (a === "plan") await makePlan();
