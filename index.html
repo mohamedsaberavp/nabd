@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Nabd Teacher Pulse</title>
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#0d5b70">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Nabd">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE work tool for an academic director, used one-handed on a phone between classes
+   IDEA the supervisor's visit clipboard: school card on top, teachers as a ranked roll, the visit form as the sheet
+   PICTURE the ranked roll of teachers with grade bars for the chosen month/week
+   COLOUR Al-Motaqadimah teal #0d5b70 dominant, book green #6f9a25 support, school accent (Al-Amjad sky / Al-Nahda blue)
+   TYPE IBM Plex Sans Arabic for both scripts
+   LAYOUT phone: header band, scrolling sheet, bottom tab bar; wide: same column, max 760px */
+:root{color-scheme:light dark;--bg:light-dark(#f4f8f9,#0c1416);--card:light-dark(#ffffff,#152126);--ink:light-dark(#16262c,#e6eef0);--mut:light-dark(#5b6d74,#9db1b7);--line:light-dark(#d8e3e6,#28393f);--teal:#0d5b70;--teal2:light-dark(#0d5b70,#5bb8cf);--green:#6f9a25;--acc:#1b84a6;--soft:light-dark(#e8f2f5,#1b2c32);--warn:#c4581b;--bad:#b3261e;--ok:#4a7d14}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%}
+body{background:var(--bg);color:var(--ink);font:16px/1.5 "IBM Plex Sans Arabic","Segoe UI",Tahoma,sans-serif;overflow-x:clip}
+button,input,select,textarea{font:inherit;color:inherit}
+.top{background:var(--teal);color:#fff;padding:calc(10px + env(safe-area-inset-top,0px)) max(16px,env(safe-area-inset-right,0px)) 12px max(16px,env(safe-area-inset-left,0px));position:sticky;top:0;z-index:5}
+.brand{display:flex;align-items:center;gap:10px;justify-content:space-between}
+.brand b{font-size:22px;letter-spacing:-.01em}
+.brand small{opacity:.8;font-size:13px}
+.brand img{height:34px;background:#fff;border-radius:8px;padding:2px}
+.seg{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:10px;background:rgba(255,255,255,.12);padding:4px;border-radius:14px}
+.seg button{border:0;background:transparent;color:#fff;border-radius:10px;padding:8px;display:flex;gap:8px;align-items:center;justify-content:center;min-height:44px;cursor:pointer;font-weight:600}
+.seg button img{height:28px;background:#fff;border-radius:6px;padding:1px}
+.seg button[aria-pressed=true]{background:#fff;color:var(--teal)}
+main{max-width:760px;margin:0 auto;padding:14px 16px 110px}
+.tabs{position:fixed;bottom:0;left:0;right:0;background:var(--card);border-top:1px solid var(--line);display:grid;grid-template-columns:repeat(5,1fr);padding-bottom:env(safe-area-inset-bottom,0px);z-index:6}
+.tabs button{border:0;background:none;padding:8px 2px 10px;font-size:12px;color:var(--mut);display:flex;flex-direction:column;align-items:center;gap:2px;min-height:56px;cursor:pointer}
+.tabs svg{width:24px;height:24px;stroke:currentColor;fill:none;stroke-width:1.8}
+.tabs button[aria-current=page]{color:var(--teal2);font-weight:700}
+h1{font-size:28px;line-height:1.1;margin:6px 0 4px;letter-spacing:-.02em}
+h2{font-size:19px;margin:22px 0 10px}
+.mut{color:var(--mut)}.small{font-size:13px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px;margin:10px 0}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.grow{flex:1}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(7.5em,1fr));gap:8px;margin:10px 0}
+.kpi{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:10px 12px}
+.kpi b{display:block;font-size:clamp(22px,6vw,30px);line-height:1.1;font-variant-numeric:tabular-nums}
+.kpi span{font-size:13px;color:var(--mut)}
+.sel{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+label.f{display:block;font-size:13px;color:var(--mut);margin:10px 0 4px}
+input,select,textarea{width:100%;border:1px solid var(--line);background:var(--card);border-radius:12px;padding:10px 12px;font-size:16px;min-height:44px}
+textarea{min-height:84px;resize:vertical}
+input:focus,select:focus,textarea:focus,button:focus-visible{outline:3px solid color-mix(in srgb,var(--acc) 45%,transparent);outline-offset:1px}
+.btn{border:0;border-radius:12px;padding:11px 16px;min-height:46px;font-weight:600;cursor:pointer;background:var(--teal);color:#fff}
+.btn.alt{background:var(--soft);color:var(--teal2)}
+.btn.green{background:var(--green)}
+.btn.wa{background:#1f9d55}
+.btn:disabled{opacity:.5;cursor:default}
+.btns{display:grid;grid-template-columns:repeat(auto-fit,minmax(9.5em,1fr));gap:8px;margin-top:12px}
+.rank{list-style:none;margin:0;padding:0}
+.rank li{display:grid;grid-template-columns:2em minmax(0,1fr) auto;gap:8px;align-items:center;padding:9px 0;border-bottom:1px solid var(--line);cursor:pointer}
+.rank .n{color:var(--mut);font-variant-numeric:tabular-nums;text-align:right}
+.rank .nm{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bar{height:8px;border-radius:5px;background:var(--soft);margin-top:4px;overflow:hidden}
+.bar i{display:block;height:100%;border-radius:5px;background:var(--acc)}
+.pct{font-variant-numeric:tabular-nums;font-weight:700;white-space:nowrap;text-align:right}
+.g{display:inline-grid;place-items:center;width:28px;height:28px;border-radius:8px;font-weight:700;color:#fff;font-size:14px;margin-left:6px}
+.gA{background:#4a7d14}.gB{background:#1b84a6}.gC{background:#c48a1b}.gD{background:#b3261e}.gX{background:#8a979c}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{border:1px solid var(--line);background:var(--card);border-radius:999px;padding:6px 12px;font-size:14px;cursor:pointer;min-height:36px}
+.chip[aria-pressed=true]{background:var(--teal);border-color:var(--teal);color:#fff}
+.scale{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:6px;margin:8px 0}
+.scale button{border:1px solid var(--line);background:var(--card);border-radius:10px;min-height:44px;font-weight:700;cursor:pointer}
+.scale button[aria-pressed=true]{background:var(--acc);border-color:var(--acc);color:#fff}
+.ind{border-top:1px solid var(--line);padding:12px 0}
+.ind:first-child{border-top:0}
+.ind h3{font-size:16px;margin:0}
+.ind .lv{font-size:13px;color:var(--mut);background:var(--soft);border-radius:8px;padding:6px 8px;margin-top:4px}
+.steps{display:grid;grid-template-columns:repeat(4,1fr);gap:4px;margin:8px 0 4px}
+.steps span{height:5px;border-radius:3px;background:var(--line)}
+.steps span.on{background:var(--green)}
+.toggle{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.toggle button{border:2px solid var(--line);background:var(--card);border-radius:14px;padding:12px;text-align:start;cursor:pointer;min-height:64px}
+.toggle button b{display:block}
+.toggle button[aria-pressed=true]{border-color:var(--acc);background:var(--soft)}
+.rtl{direction:rtl;text-align:right}
+.status{font-size:14px;padding:8px 12px;border-radius:10px;background:var(--soft);margin:6px 0}
+.status.ok{color:var(--ok)}.status.err{color:var(--bad)}
+.pages img{width:100%;border:1px solid var(--line);border-radius:8px;margin:6px 0;background:#fff}
+.spark{width:100%;height:120px;display:block}
+.item{display:flex;justify-content:space-between;gap:10px;padding:10px 0;border-bottom:1px solid var(--line);cursor:pointer}
+.item:last-child{border-bottom:0}
+.tag{font-size:12px;border-radius:6px;padding:2px 8px;background:var(--soft);color:var(--teal2);white-space:nowrap}
+.empty{padding:20px;text-align:center;color:var(--mut)}
+.loading{padding:30px;text-align:center;color:var(--mut)}
+details summary{cursor:pointer;color:var(--teal2);font-weight:600;padding:6px 0}
+@media(min-width:700px){.sel{grid-template-columns:1fr 1fr 1fr 1fr}}
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <div class="row" style="gap:10px"><img src="icons/icon-192.png" alt="" style="height:38px;border-radius:10px;padding:0;background:none"><div><b>Nabd</b> <small>نبض · Teacher pulse</small></div></div>
+    <div class="row" style="gap:8px"><img src="img/msc.png" alt="Al-Motaqadimah Schools Company"><button id="gear" aria-label="Settings" style="border:0;background:rgba(255,255,255,.15);color:#fff;border-radius:10px;width:44px;height:44px;cursor:pointer"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button></div>
+  </div>
+  <div class="seg" role="group" aria-label="School">
+    <button id="s-amjad" data-school="amjad" aria-pressed="true"><img src="img/amjad.png" alt="">Al-Amjad</button>
+    <button id="s-nahda" data-school="nahda" aria-pressed="false"><img src="img/nahda.png" alt="">Al-Nahda</button>
+  </div>
+</header>
+<main id="view"><div class="loading">Loading…</div></main>
+<nav class="tabs" aria-label="Sections">
+  <button data-v="home" aria-current="page"><svg viewBox="0 0 24 24"><path d="M4 19V10l8-6 8 6v9h-5v-5H9v5z"/></svg>Home</button>
+  <button data-v="teachers"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 19c.8-3.5 3.4-5 6.5-5s5.7 1.5 6.5 5M16 5.5a3 3 0 0 1 0 6M18 14c2 .6 3.2 2.2 3.5 5"/></svg>Teachers</button>
+  <button data-v="visit"><svg viewBox="0 0 24 24"><rect x="5" y="3.5" width="14" height="17" rx="2"/><path d="M9 3.5h6v3H9zM8.5 11h7M8.5 14.5h7M8.5 18h4"/></svg>Class visit</button>
+  <button data-v="walk"><svg viewBox="0 0 24 24"><circle cx="13" cy="4.5" r="2"/><path d="M10 21l2-6 3 3v3M9 12l2-4 3 1 2 3 3 1M11 8l-3 1-1 4"/></svg>Walkthrough</button>
+  <button data-v="history"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3 2"/></svg>History</button>
+</nav>
+<script src="tools.js"></script>
+<script src="report.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
