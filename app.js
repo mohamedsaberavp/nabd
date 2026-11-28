@@ -60,7 +60,8 @@ async function loadSchool(k) {
     const cur = weeks.filter(w => w.start <= today).pop() || weeks[0];
     const classera = cl.filter(r => r[0] && r[1]).map(r => ({ week: r[0], teacher: r[1], periods: num(r[3]), preps: num(r[4]) }));
     const vlog = log.filter(r => r[0]).map(r => ({ date: r[0], week: r[1], teacher: r[2], subject: r[3], type: r[4], tool: r[5], score: r[6], score5: r[7], strength: r[8], area: r[9], action: r[10], follow: r[11], sent: r[12] }));
-    st.data[k] = { loading: false, teachers, weeks, weekMap, rows, current: cur && cur.code, classera, vlog,
+    const tt = (R.timetable || []).filter(r => r[0] && r[2]).map(r => ({ teacher: r[0], day: r[2], period: String(r[3]), time: r[4] || "", subject: r[5] || "", cls: r[6] || "" }));
+    st.data[k] = { loading: false, teachers, weeks, weekMap, rows, current: cur && cur.code, classera, vlog, tt,
       opts: { s: opt.map(r => r[0]).filter(Boolean), a: opt.map(r => r[1]).filter(Boolean), p: opt.map(r => r[2]).filter(Boolean) }, at: new Date() };
     if (!st.period[k] && cur) st.period[k] = { month: cur.month, week: "all" };
   } catch (e) { st.data[k] = { loading: false, error: errText(e) }; }
@@ -196,11 +197,37 @@ function renderPick(d, kind) {
 
 /* ---------- class visit ---------- */
 function teacherOf(V) { return (st.data[V.school].teachers || []).find(t => t.name === V.teacher) || { name: V.teacher }; }
+/* ---------- timetable ---------- */
+const WD = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const WDL = { Sun: "Sunday", Mon: "Monday", Tue: "Tuesday", Wed: "Wednesday", Thu: "Thursday", Fri: "Friday", Sat: "Saturday" };
+const dayOf = iso => WD[new Date(iso + "T12:00:00").getDay()];
+function sessions(V) { const d = st.data[V.school]; if (!d || !d.tt || !V.date) return []; const wd = dayOf(V.date); return d.tt.filter(x => x.teacher === V.teacher && x.day === wd).sort((a, b) => +a.period - +b.period); }
+function weekFor(d, iso) { const dt = new Date(iso + "T12:00:00"); const w = d.weeks.find(w => dt >= w.start && dt < new Date(w.start.getTime() + 7 * 864e5)); return w && w.code; }
+function useSession(V, x) { V.session = x.day + x.period; V.period = `Period ${x.period} \u00b7 ${x.time}`; V.grade = x.cls; V.subject = x.subject; }
+function autoSession(V) {
+  const d = st.data[V.school]; const w = d && weekFor(d, V.date); if (w) V.week = w;
+  const list = sessions(V); V.session = "";
+  if (!list.length) return;
+  let pick = list.length === 1 ? list[0] : null;
+  if (V.date === iso(new Date())) {
+    const now = new Date(); const mins = now.getHours() * 60 + now.getMinutes();
+    const m = x => { const t = (x.time.match(/(\d+):(\d+)\s*-\s*(\d+):(\d+)/) || []); return t.length ? [+t[1] * 60 + +t[2], +t[3] * 60 + +t[4]] : null; };
+    pick = list.find(x => { const r = m(x); return r && mins >= r[0] - 5 && mins <= r[1]; }) || pick;
+  }
+  if (pick) useSession(V, pick);
+}
+function sessionPicker(V) {
+  const wd = V.date ? dayOf(V.date) : ""; const list = sessions(V);
+  if (wd === "Fri" || wd === "Sat") return `<div class="status">${WDL[wd]} is not a school day.</div>`;
+  if (!st.data[V.school].tt || !st.data[V.school].tt.length) return `<p class="small mut">No timetable loaded yet. Update the Apps Script to the latest version to see each teacher's lessons.</p>`;
+  if (!list.length) return `<div class="status">No lessons for this teacher on ${esc(WDL[wd] || "")} in the timetable.</div>`;
+  return `<label class="f">Lessons on ${esc(WDL[wd])} \u2014 tap the one you're visiting</label><div class="chips">${list.map((x, i) => `<button class="chip" data-act="sess" data-i="${i}" aria-pressed="${V.session === x.day + x.period}">P${esc(x.period)} \u00b7 ${esc(x.time.replace(/\s/g, ""))} \u00b7 ${esc(x.cls)} \u00b7 ${esc(x.subject)}</button>`).join("")}</div>`;
+}
 function newVisit(name) {
   const d = st.data[st.school]; const t = d.teachers.find(x => x.name === name);
   st.V = { id: "v" + Date.now(), school: st.school, teacher: name, mode: "online", toolId: "online", week: d.current, date: iso(new Date()), period: "", grade: (t.classes || "").split(",")[0].trim(), topic: "", extra: {},
     data: { ratings: {}, ev: {}, notes: {}, focus: [], pre: {}, voice: [], voiceText: "", debrief: {} }, followUp: iso(new Date(Date.now() + 14 * 864e5)), plan: null, tracker: { s: "", a: "", p: "" }, step: 0, done: {} };
-  st.pdf = null; st.pdfErr = 0; st.msg = {}; st.view = "visit"; save(); render();
+  autoSession(st.V); st.pdf = null; st.pdfErr = 0; st.msg = {}; st.view = "visit"; save(); render();
 }
 function tool(V) { return TOOLS[V.toolId]; }
 function summary(V) {
@@ -221,7 +248,7 @@ function summary(V) {
 function save() { try { localStorage.setItem("nabd.V", JSON.stringify(st.V)); localStorage.setItem("nabd.W", JSON.stringify(st.W)); } catch (e) { } }
 function setPath(o, path, v) { const p = path.split("."); let x = o; for (let i = 0; i < p.length - 1; i++) { x[p[i]] = x[p[i]] || {}; x = x[p[i]]; } x[p[p.length - 1]] = v; }
 function getPath(o, path) { return path.split(".").reduce((x, k) => x == null ? x : x[k], o); }
-const fld = (obj, path, label, type = "text", ph = "") => `<label class="f" for="f-${path}">${esc(label)}</label>${type === "area" ? `<textarea id="f-${path}" data-bind="${path}"${dir(label)} placeholder="${esc(ph)}">${esc(getPath(obj, path) || "")}</textarea>` : `<input id="f-${path}" type="${type}" data-bind="${path}" value="${esc(getPath(obj, path) || "")}" placeholder="${esc(ph)}">`}`;
+const fld = (obj, path, label, type = "text", ph = "") => `<div><label class="f" for="f-${path}">${esc(label)}</label>${type === "area" ? `<textarea id="f-${path}" data-bind="${path}"${dir(label)} placeholder="${esc(ph)}">${esc(getPath(obj, path) || "")}</textarea>` : `<input id="f-${path}" type="${type}" data-bind="${path}" value="${esc(getPath(obj, path) || "")}" placeholder="${esc(ph)}">`}</div>`;
 const scaleBtns = (T, key, cur) => `<div class="scale">${T.scale.map(o => `<button data-act="rate" data-k="${esc(key)}" data-v="${o.v}" aria-pressed="${cur === o.v}">${esc(o.t)}</button>`).join("")}</div>`;
 
 function renderVisit() {
@@ -236,9 +263,11 @@ function renderVisit() {
     <button data-act="mode" data-v="inperson" aria-pressed="${V.mode === "inperson"}"><b>In-person learning</b><span class="small mut">Deep Learning Classroom Visit · N/O E C S</span></button></div>
     ${V.mode === "inperson" ? `<label class="f">Visit form</label><div class="chips"><button class="chip" data-act="tool" data-v="dl_general" aria-pressed="${V.toolId === "dl_general"}">All subjects (English)</button><button class="chip" data-act="tool" data-v="dl_arabic" aria-pressed="${V.toolId === "dl_arabic"}">اللغة العربية</button></div>` : ""}</div>
     <div class="card"><h2 style="margin-top:0">Lesson details</h2>
+    ${fld(V, "date", "Date", "date")}
+    ${sessionPicker(V)}
     <label class="f" for="f-week">Tracker week</label><select id="f-week" data-bind="week">${d.weeks.map(w => `<option${w.code === V.week ? " selected" : ""}>${esc(w.code)}</option>`).join("")}</select>
-    <div class="sel" style="grid-template-columns:1fr 1fr">${fld(V, "date", "Date", "date")}${fld(V, "period", "Period / time", "text", "Period 3")}</div>
-    <label class="f" for="f-grade">Grade / class</label><select id="f-grade" data-bind="grade">${(t.classes || "").split(",").map(s => s.trim()).filter(Boolean).concat(["Other"]).map(c => `<option${c === V.grade ? " selected" : ""}>${esc(c)}</option>`).join("")}</select>
+    <div class="sel" style="grid-template-columns:1fr 1fr">${fld(V, "period", "Period / time", "text", "Period 3")}${fld(V, "grade", "Grade / class", "text", (t.classes || "").split(",")[0])}</div>
+    ${fld(V, "subject", "Subject", "text", t.subject || "")}
     ${fld(V, "topic", "Lesson topic", "text")}
     ${T.extraFields ? `<div class="sel" style="grid-template-columns:1fr 1fr">${T.extraFields.map(([k, l]) => fld(V, "extra." + k, l)).join("")}</div>` : ""}</div>`;
   } else if (V.step === 1) {
@@ -301,13 +330,13 @@ function newWalk(name) {
   const d = st.data[st.school];
   st.W = { id: "w" + Date.now(), school: st.school, teacher: name, toolId: "walk", week: d.current, date: iso(new Date()), period: "", grade: "", topic: "", extra: { minutes: "10" },
     data: { ratings: {}, notes: {}, focus: [], pre: {}, voice: [], debrief: {} }, followUp: "", step: 0, done: {} };
-  st.pdf = null; st.pdfErr = 0; st.msg = {}; st.view = "walk"; save(); render();
+  autoSession(st.W); st.pdf = null; st.pdfErr = 0; st.msg = {}; st.view = "walk"; save(); render();
 }
 function renderWalk() {
   const W = st.W; const d = st.data[W.school]; const t = teacherOf(W);
   const head = `<div class="row" style="justify-content:space-between"><button class="chip" data-act="wcancel">✕ Close</button><span class="small mut">Walkthrough</span></div><h1${dir(t.name)}>${esc(t.name)}</h1><p class="mut small">${esc(t.subject || "")} · ${esc(SCHOOLS[W.school].short)}</p>`;
   if (W.step === 1) { view.innerHTML = head + finishPanel(W, t, "walk"); return; }
-  view.innerHTML = head + `<div class="card"><div class="sel" style="grid-template-columns:1fr 1fr"><div><label class="f" for="wwk">Tracker week</label><select id="wwk" data-bind="week">${d.weeks.map(w => `<option${w.code === W.week ? " selected" : ""}>${esc(w.code)}</option>`).join("")}</select></div>${fld(W, "date", "Date", "date")}${fld(W, "grade", "Class", "text", (t.classes || "").split(",")[0])}${fld(W, "extra.minutes", "Minutes in room", "number")}</div></div>
+  view.innerHTML = head + `<div class="card"><div class="sel" style="grid-template-columns:1fr 1fr"><div><label class="f" for="wwk">Tracker week</label><select id="wwk" data-bind="week">${d.weeks.map(w => `<option${w.code === W.week ? " selected" : ""}>${esc(w.code)}</option>`).join("")}</select></div>${fld(W, "date", "Date", "date")}${fld(W, "grade", "Class", "text", (t.classes || "").split(",")[0])}${fld(W, "extra.minutes", "Minutes in room", "number")}</div>${sessionPicker(W)}</div>
   <div class="card"><h2 style="margin-top:0">Look-fors</h2><p class="small mut">Each answer is written to the matching item in this week's Weekly Checklist. Leave — for anything you didn't see.</p>
   ${WALK_TOOL.groups[0].items.map(it => `<div class="ind"><h3>${esc(it.title)}</h3>${scaleBtns(WALK_TOOL, it.k, W.data.ratings[it.k])}</div>`).join("")}</div>
   <div class="card">${fld(W, "data.debrief.praise", "What went well", "area")}${fld(W, "data.debrief.next", "One next step", "area")}</div>
@@ -318,7 +347,7 @@ function renderWalk() {
 function reportModel(V) {
   const t = teacherOf(V); const S = SCHOOLS[V.school]; const T = V.toolId === "walk" ? WALK_TOOL : tool(V);
   const extra = T.extraFields ? T.extraFields.map(([k, l]) => [l, V.extra[k]]).filter(x => x[1]) : (V.toolId === "walk" ? [["Minutes in room", V.extra.minutes]] : []);
-  return { school: S, teacher: t, tool: T, title: V.toolId === "walk" ? "Walkthrough Report" : "Classroom Visit Report", subject: t.subject, grade: V.grade, dateText: nice(V.date), period: V.period, week: V.week, topic: V.topic, extra,
+  return { school: S, teacher: t, tool: T, title: V.toolId === "walk" ? "Walkthrough Report" : "Classroom Visit Report", subject: V.subject || t.subject, grade: V.grade, dateText: nice(V.date), period: V.period, week: V.week, topic: V.topic, extra,
     data: V.data, summary: summary(V), followUpText: V.followUp ? nice(V.followUp) : "", plan: V.plan };
 }
 async function buildPdf(V) {
@@ -411,7 +440,7 @@ async function updateTracker(V) {
   const map = V.toolId === "walk" ? Object.fromEntries(TOOLS.walk.map(([c]) => [c, c])) : T.checklist;
   const checklist = {}; Object.entries(map).forEach(([col, k]) => { const v = ckVal(T, V.data.ratings[k]); if (v) checklist[col] = v; });
   const visit = JSON.parse(JSON.stringify(V)); visit.toolLabel = T.label || T.title; visit.planGoal = V.plan ? V.plan.goal : "";
-  const log = [V.date, V.week, V.teacher, teacherOf(V).subject || "", V.toolId === "walk" ? "Walkthrough" : "Class visit", T.label || T.title, sm.text, sm.s5 == null ? "" : sm.s5, V.tracker ? V.tracker.s : "", V.tracker ? V.tracker.a : "", V.toolId === "walk" ? (V.data.debrief.next || "") : ((V.plan && V.plan.goal) || (V.tracker && V.tracker.p) || ""), V.followUp || "", "", OBS.name, V.toolId === "walk" ? (V.data.debrief.praise || "") : (V.topic || "")];
+  const log = [V.date, V.week, V.teacher, V.subject || teacherOf(V).subject || "", V.toolId === "walk" ? "Walkthrough" : "Class visit", T.label || T.title, sm.text, sm.s5 == null ? "" : sm.s5, V.tracker ? V.tracker.s : "", V.tracker ? V.tracker.a : "", V.toolId === "walk" ? (V.data.debrief.next || "") : ((V.plan && V.plan.goal) || (V.tracker && V.tracker.p) || ""), V.followUp || "", "", OBS.name, V.toolId === "walk" ? (V.data.debrief.praise || "") : (V.topic || "")];
   const r = await api("writeVisit", { school: V.school, week: V.week, teacher: V.teacher, kind: V.toolId === "walk" ? "walk" : "visit", obs: V.toolId === "walk" ? null : sm.s5, tracker: V.tracker || {}, checklist, log, visit });
   return r.done || [];
 }
@@ -467,6 +496,7 @@ view.addEventListener("change", async e => {
   if (el.dataset.act === "pmonth") { P.month = el.value; P.week = "all"; render(); }
   if (el.dataset.act === "pweek") { P.week = el.value; render(); }
   if (el.dataset.act === "semail") saveEmail(el.dataset.k, el.value);
+  if (el.dataset.bind === "date") { const o = st.view === "walk" ? st.W : st.V; if (o) { o.date = el.value; autoSession(o); save(); render(); } }
 });
 async function saveEmail(k, v) {
   st.emails[k] = v.trim();
@@ -491,6 +521,7 @@ view.addEventListener("click", async e => {
     else if (a === "vstep") { V.step = Math.max(0, Math.min(3, V.step + +b.dataset.v)); if (V.step === 3) { st.pdf = null; st.pdfErr = 0; } save(); render(); window.scrollTo(0, 0); }
     else if (a === "wnext") { V.step = 1; st.pdf = null; st.pdfErr = 0; save(); render(); window.scrollTo(0, 0); }
     else if (a === "vcancel" || a === "wcancel" || a === "vdone") { if (a === "vdone" || !V || V.done.tracker || !Object.keys(V.data.ratings).length || b.dataset.sure) { if (st.view === "walk") st.W = null; else st.V = null; st.pdf = null; st.msg = {}; save(); st.view = st.teacher ? "profile" : "home"; render(); } else { b.dataset.sure = 1; b.textContent = "Discard? Tap again"; } }
+    else if (a === "sess") { const x = sessions(V)[+b.dataset.i]; if (x) { useSession(V, x); save(); render(); } }
     else if (a === "plan") await makePlan();
     else if (a === "tracker") {
       b.disabled = true; st.msg.tracker = "Writing to the tracker…"; st.msg.trackerErr = 0; render();
