@@ -125,7 +125,7 @@
     }
 
     /* observation table */
-    d.section(T.kind === "dl" ? (T.rtl ? "الملاحظة" : "Observation") : "Indicators");
+    d.section(T.kind === "dl" ? (T.rtl ? "الملاحظة" : "Observation") : (T.rtl ? "المؤشرات" : "Indicators"));
     const rtl = !!T.rtl;
     const cols = T.kind === "dl" ? [300, 120, W - 2 * M - 420] : [430, 110, W - 2 * M - 540];
     const drawRow = (cellsTxt, opts) => {
@@ -141,12 +141,12 @@
     };
     const lab = n => (T.scale.find(o => o.v === n) || {}).t || "—";
     if (T.kind === "rubric") {
-      drawRow(["Indicator", "Rating", "Evidence and notes"], { fill: SOFT, weight: 700, size: 19, color: TEAL });
+      drawRow(T.rtl ? ["المؤشر", "التقدير", "الشواهد والملاحظات"] : ["Indicator", "Rating", "Evidence and notes"], { fill: SOFT, weight: 700, size: 19, color: TEAL });
       T.items.forEach(it => {
         const r = (v.data.ratings || {})[it.n]; const ev = ((v.data.ev || {})[it.n] || []).join(", ");
         const note = (v.data.notes || {})[it.n] || "";
         const desc = r > 0 ? it.r[r - 1] : "";
-        drawRow([it.n + ". " + it.title + "\n" + it.domain, r == null ? "—" : lab(r), [ev && "✓ " + ev, note, desc && "Level: " + desc].filter(Boolean).join("\n") || "—"], {});
+        drawRow([it.n + ". " + it.title + "\n" + it.domain, r == null ? "—" : lab(r), [ev && "✓ " + ev, note, desc && (T.rtl ? "المستوى: " : "Level: ") + desc].filter(Boolean).join("\n") || "—"], {});
       });
     } else {
       T.groups.forEach(gp => {
@@ -167,7 +167,7 @@
     d.y += 10;
 
     /* debrief */
-    d.section(T.kind === "dl" ? (T.rtl ? "الحوار المهني بعد الزيارة" : "Post-visit professional conversation") : "Observation debrief & improvement plan");
+    d.section(T.kind === "dl" ? (T.rtl ? "الحوار المهني بعد الزيارة" : "Post-visit professional conversation") : (T.rtl ? "ملحق المداولة الإشرافية وخطة التحسين" : "Observation debrief & improvement plan"));
     T.debrief.forEach(([k, l]) => d.field(l, (v.data.debrief || {})[k]));
     d.field("Follow-up date", v.followUpText);
 

@@ -225,7 +225,7 @@ function sessionPicker(V) {
 }
 function newVisit(name) {
   const d = st.data[st.school]; const t = d.teachers.find(x => x.name === name);
-  st.V = { id: "v" + Date.now(), school: st.school, teacher: name, mode: "online", toolId: "online", week: d.current, date: iso(new Date()), period: "", grade: (t.classes || "").split(",")[0].trim(), topic: "", extra: {},
+  st.V = { id: "v" + Date.now(), school: st.school, teacher: name, mode: "online", toolId: /arab|عرب/i.test((t && t.subject) || "") ? "online_ar" : "online", week: d.current, date: iso(new Date()), period: "", grade: (t.classes || "").split(",")[0].trim(), topic: "", extra: {},
     data: { ratings: {}, ev: {}, notes: {}, focus: [], pre: {}, voice: [], voiceText: "", debrief: {} }, followUp: iso(new Date(Date.now() + 14 * 864e5)), plan: null, tracker: { s: "", a: "", p: "" }, step: 0, done: {} };
   autoSession(st.V); st.pdf = null; st.pdfErr = 0; st.msg = {}; st.view = "visit"; save(); render();
 }
@@ -236,7 +236,7 @@ function summary(V) {
     const vals = T.items.map(i => r[i.n]).filter(x => x > 0); const pts = vals.reduce((a, b) => a + b, 0); const mean = vals.length ? pts / vals.length : null;
     const s5 = mean == null ? null : Math.max(1, Math.min(5, Math.round(1 + (mean - 1) * 4 / 3)));
     return { s5, mean, text: mean == null ? "" : `${pts}/${vals.length * 4} (mean ${mean.toFixed(2)}/4)`,
-      cells: [["Rated indicators", `${vals.length}/12`], ["Points", `${pts}/${vals.length * 4}`], ["Mean", mean == null ? "–" : mean.toFixed(2) + "/4"], ["Tracker score", s5 == null ? "–" : s5 + "/5"]] };
+      cells: T.rtl ? [["مؤشرات مقدّرة", `${vals.length}/12`], ["مجموع الدرجات", `${pts}/${vals.length * 4}`], ["المتوسط", mean == null ? "–" : mean.toFixed(2) + "/4"], ["درجة المتتبع", s5 == null ? "–" : s5 + "/5"]] : [["Rated indicators", `${vals.length}/12`], ["Points", `${pts}/${vals.length * 4}`], ["Mean", mean == null ? "–" : mean.toFixed(2) + "/4"], ["Tracker score", s5 == null ? "–" : s5 + "/5"]] };
   }
   const keys = T.groups.flatMap(g => g.items.map(i => i.k)); const vs = keys.map(k => r[k]).filter(x => x > 0);
   if (V.toolId === "walk") { const yes = vs.filter(x => x === 3).length + vs.filter(x => x === 2).length * .5; return { s5: null, text: vs.length ? `${Math.round(yes / vs.length * 100)}% of look-fors seen` : "", cells: [["Look-fors checked", `${vs.length}/${keys.length}`], ["Seen", vs.length ? Math.round(yes / vs.length * 100) + "%" : "–"], ["Duration", (V.extra.minutes || "–") + " min"]] }; }
@@ -263,6 +263,7 @@ function renderVisit() {
     body = `<div class="card"><h2 style="margin-top:0">Learning mode</h2>
     <div class="toggle"><button data-act="mode" data-v="online" aria-pressed="${V.mode === "online"}"><b>Online learning</b><span class="small mut">MSC Remote Observation · 12 indicators, 1–4</span></button>
     <button data-act="mode" data-v="inperson" aria-pressed="${V.mode === "inperson"}"><b>In-person learning</b><span class="small mut">Deep Learning Classroom Visit · N/O E C S</span></button></div>
+    ${V.mode === "online" ? `<label class="f">Visit form</label><div class="chips"><button class="chip" data-act="tool" data-v="online" aria-pressed="${V.toolId === "online"}">English</button><button class="chip" data-act="tool" data-v="online_ar" aria-pressed="${V.toolId === "online_ar"}">العربية</button></div>` : ""}
     ${V.mode === "inperson" ? `<label class="f">Visit form</label><div class="chips"><button class="chip" data-act="tool" data-v="dl_general" aria-pressed="${V.toolId === "dl_general"}">All subjects (English)</button><button class="chip" data-act="tool" data-v="dl_arabic" aria-pressed="${V.toolId === "dl_arabic"}">اللغة العربية</button></div>` : ""}</div>
     <div class="card"><h2 style="margin-top:0">Lesson details</h2>
     ${fld(V, "date", "Date", "date")}
@@ -276,12 +277,12 @@ function renderVisit() {
   } else if (V.step === 1) {
     body = `<div class="status" id="timer">\u23f1 Observing for ${mins(V.startedAt)} min \u00b7 started ${new Date(V.startedAt || Date.now()).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</div>`;
     if (T.kind === "rubric") {
-      body += `<div class="card"><p class="small mut" style="margin-top:0">Rate observed practice only. N/O = no fair opportunity (not scored). Tap a level to see its descriptor.</p>
+      body += `<div class="card${T.rtl ? " rtl" : ""}"><p class="small mut" style="margin-top:0">${T.rtl ? "ضع تقديرًا واحدًا لكل مؤشر؛ غ.م = لم تتح فرصة ملاحظة ولا يدخل في الحساب. قيّم السلوك المشاهد فقط." : "Rate observed practice only. N/O = no fair opportunity (not scored). Tap a level to see its descriptor."}</p>
       ${T.items.map(it => { const r = V.data.ratings[it.n]; const ev = V.data.ev[it.n] || [];
         return `<div class="ind"><h3>${it.n}. ${esc(it.title)}</h3><div class="small mut">${esc(it.domain)} · ${esc(it.look)}</div>
-        ${scaleBtns(T, it.n, r)}${r > 0 ? `<div class="lv">Level ${r}: ${esc(it.r[r - 1])}</div>` : ""}
+        ${scaleBtns(T, it.n, r)}${r > 0 ? `<div class="lv">${T.rtl ? "المستوى" : "Level"} ${r}: ${esc(it.r[r - 1])}</div>` : ""}
         <div class="chips" style="margin-top:6px">${it.ev.map(e => `<button class="chip" data-act="ev" data-k="${it.n}" data-v="${esc(e)}" aria-pressed="${ev.includes(e)}">${esc(e)}</button>`).join("")}</div>
-        <textarea data-bind="data.notes.${it.n}" placeholder="Evidence note: minute, teacher action, learner response" style="margin-top:6px;min-height:56px">${esc(V.data.notes[it.n] || "")}</textarea></div>`; }).join("")}</div>`;
+        <textarea data-bind="data.notes.${it.n}" placeholder="${T.rtl ? "توثيق: الدقيقة __؛ فعل المعلم __؛ استجابة الطالب __" : "Evidence note: minute, teacher action, learner response"}" style="margin-top:6px;min-height:56px">${esc(V.data.notes[it.n] || "")}</textarea></div>`; }).join("")}</div>`;
     } else {
       const rt = T.rtl ? ' class="rtl"' : "";
       body += `<div${rt}><div class="card"><h2 style="margin-top:0">${T.rtl ? "محور الزيارة" : "Visit focus"}</h2><div class="chips">${T.focus.map(f => `<button class="chip" data-act="focus" data-v="${esc(f)}" aria-pressed="${V.data.focus.includes(f)}">${esc(f)}</button>`).join("")}</div></div>
@@ -293,7 +294,7 @@ function renderVisit() {
     const sm = summary(V); const p = V.plan;
     const opts = (list, cur) => `<option value="">— keep tracker value —</option>` + list.map(o => `<option${o === cur ? " selected" : ""}>${esc(o)}</option>`).join("");
     body = `<div class="card"><h2 style="margin-top:0">Summary</h2><div class="kpis">${sm.cells.map(([l, v]) => `<div class="kpi"><b>${esc(v)}</b><span>${esc(l)}</span></div>`).join("")}</div><p class="small mut">Tracker score goes to Classroom Observation (1–5) in the Weekly Evaluation for ${esc(V.week.slice(0, 3))}.</p></div>
-    <div class="card${T.rtl ? " rtl" : ""}"><h2 style="margin-top:0">${T.kind === "dl" ? (T.rtl ? "الحوار المهني بعد الزيارة" : "Post-visit conversation") : "Debrief"}</h2>${T.debrief.map(([k, l]) => fld(V, "data.debrief." + k, l, "area")).join("")}<div class="sel" style="grid-template-columns:1fr 1fr">${fld(V, "extra.duration", "Observation duration (measured)")}${fld(V, "followUp", "Follow-up date", "date")}</div></div>
+    <div class="card${T.rtl ? " rtl" : ""}"><h2 style="margin-top:0">${T.kind === "dl" ? (T.rtl ? "الحوار المهني بعد الزيارة" : "Post-visit conversation") : (T.rtl ? "ملحق المداولة الإشرافية وخطة التحسين" : "Debrief")}</h2>${T.debrief.map(([k, l]) => fld(V, "data.debrief." + k, l, "area")).join("")}<div class="sel" style="grid-template-columns:1fr 1fr">${fld(V, "extra.duration", "Observation duration (measured)")}${fld(V, "followUp", "Follow-up date", "date")}</div></div>
     <div class="card"><h2 style="margin-top:0">Development plan</h2>
     <p class="small mut">Nabd drafts a plan from the lowest-rated indicator and your tracker's own lists, and writes the email in the teacher's language. Edit anything before sending.</p>
     <button class="btn green" data-act="plan">${p ? "Redraft the plan" : "Recommend a development plan"}</button>${st.msg.plan ? `<div class="status ${st.msg.planErr ? "err" : ""}">${esc(st.msg.plan)}</div>` : ""}
@@ -406,6 +407,7 @@ const THEMES = {
 };
 const THEME_OF = {
   online: { 1: "time", 2: "engagement", 3: "technology", 4: "technology", 5: "technology", 6: "objectives", 7: "strategies", 8: "differentiation", 9: "engagement", 10: "management", 11: "assessment", 12: "assessment" },
+  online_ar: { 1: "time", 2: "engagement", 3: "technology", 4: "technology", 5: "technology", 6: "objectives", 7: "strategies", 8: "differentiation", 9: "engagement", 10: "management", 11: "assessment", 12: "assessment" },
   dl_general: { purpose: "objectives", challenge: "strategies", inquiry: "strategies", agency: "engagement", dialogue: "engagement", collab: "strategies", authentic: "strategies", inclusion: "differentiation", feedback: "assessment", transfer: "strategies", reflection: "assessment" },
   dl_arabic: { clarity: "objectives", text: "planning", inference: "strategies", dialogue: "engagement", critical: "strategies", reading: "strategies", writing: "assessment", context: "strategies", participation: "engagement", feedback: "assessment", transfer: "strategies" }
 };
@@ -516,7 +518,7 @@ view.addEventListener("click", async e => {
     else if (a === "startvisit") newVisit(b.dataset.t);
     else if (a === "startwalk") newWalk(b.dataset.t);
     else if (a === "saveemail") { await saveEmail(b.dataset.k, $("#em").value); st.msg.email = "Saved."; render(); }
-    else if (a === "mode") { V.mode = b.dataset.v; V.toolId = V.mode === "online" ? "online" : (/arab|عرب/i.test(teacherOf(V).subject || "") ? "dl_arabic" : "dl_general"); V.data.ratings = {}; save(); render(); }
+    else if (a === "mode") { V.mode = b.dataset.v; const arT = /arab|عرب/i.test(teacherOf(V).subject || ""); V.toolId = V.mode === "online" ? (arT ? "online_ar" : "online") : (arT ? "dl_arabic" : "dl_general"); V.data.ratings = {}; save(); render(); }
     else if (a === "tool") { V.toolId = b.dataset.v; V.data.ratings = {}; save(); render(); }
     else if (a === "rate") { const k = b.dataset.k, v = +b.dataset.v; V.data.ratings[k] = V.data.ratings[k] === v ? undefined : v; save(); render(); }
     else if (a === "ev" || a === "focus" || a === "voice") {
