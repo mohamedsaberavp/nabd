@@ -51,7 +51,8 @@ async function loadSchool(k) {
     const R = await api("load", { school: k });
     const tch = R.teachers, ev = R.ev, wk = R.weeks, opt = R.opts, cl = R.classera, log = R.log;
     Object.assign(st.emails, R.emails || {});
-    const teachers = tch.filter(r => r[0] && r[0] !== "Total").map(r => ({ name: r[0], subject: r[1] || "", stage: r[2] || "", periods: r[3], nat: r[4], mobile: r[5] || "", classes: r[12] || "", en: r[13] || r[0], lang: r[14] || "Arabic" }));
+    const evNames = new Set(ev.map(r => r[1]).filter(Boolean));
+    const teachers = tch.filter(r => r[0] && r[0] !== "Total" && (!evNames.size || evNames.has(r[0]))).map(r => ({ name: r[0], subject: r[1] || "", stage: r[2] || "", periods: r[3], nat: r[4], mobile: r[5] || "", classes: r[12] || "", en: r[13] || r[0], lang: r[14] || "Arabic" }));
     const weeks = wk.map(r => parseWeek(r[0])).filter(Boolean);
     const weekMap = {}; weeks.forEach(w => weekMap[w.code] = w);
     const rows = ev.map((r, i) => ({ row: i + 3, week: r[0], teacher: r[1], grade: r[2], overall: num(r[4]), rating: r[5], checklist: num(r[6]), obs: num(r[7]), lp: num(r[8]), visits: num(r[11]) || 0, walks: num(r[12]) || 0, strength: r[13] || "", area: r[14] || "", action: r[15] || "" })).filter(r => r.week && r.teacher);
