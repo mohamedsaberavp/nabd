@@ -63,7 +63,7 @@ async function loadSchool(k) {
     const classera = cl.filter(r => r[0] && r[1]).map(r => ({ week: r[0], teacher: r[1], periods: num(r[3]), preps: num(r[4]) }));
     const vlog = log.filter(r => r[0]).map(r => ({ date: r[0], week: r[1], teacher: r[2], subject: r[3], type: r[4], tool: r[5], score: r[6], score5: r[7], strength: r[8], area: r[9], action: r[10], follow: r[11], sent: r[12] }));
     const tt = (R.timetable || []).filter(r => r[0] && r[2]).map(r => ({ teacher: r[0], day: r[2], period: String(r[3]), time: r[4] || "", subject: r[5] || "", cls: r[6] || "" }));
-    st.data[k] = { loading: false, teachers, weeks, weekMap, rows, current: cur && cur.code, classera, vlog, tt, emailList,
+    st.data[k] = { loading: false, teachers, weeks, weekMap, rows, current: cur && cur.code, classera, vlog, tt, emailList, pd: R.pd || null, tom: R.tom || [],
       opts: { s: opt.map(r => r[0]).filter(Boolean), a: opt.map(r => r[1]).filter(Boolean), p: opt.map(r => r[2]).filter(Boolean) }, at: new Date() };
     if (!st.period[k] && cur) st.period[k] = { month: cur.month, week: "all" };
   } catch (e) { st.data[k] = { loading: false, error: errText(e) }; }
@@ -109,6 +109,8 @@ function render() {
   if (!d || d.loading && !d.teachers) { view.innerHTML = `<div class="loading">Reading the ${esc(SCHOOLS[st.school].short)} tracker…</div>`; return; }
   if (d.error) { view.innerHTML = `<div class="card"><h2>Couldn't read the tracker</h2><p class="status err">${esc(d.error)}</p><button class="btn" data-act="reload">Try again</button></div>`; return; }
   if (st.view === "teachers") return renderTeachers(d);
+  if (st.view === "sweep") return renderSweep(d);
+  if (st.view === "pd") return renderPD(d);
   if (st.view === "profile" && st.teacher) return renderProfile(d);
   if (st.view === "visit") return renderPick(d, "visit");
   if (st.view === "walk") return renderPick(d, "walk");
@@ -132,7 +134,7 @@ function renderHome(d) {
   const label = P.week === "all" ? P.month : P.week;
   view.innerHTML = `
   <h1>${esc(S.short)} · ${esc(label)}</h1>
-  <p class="mut small">From the ${esc(S.short)} teacher tracker · read ${d.at ? d.at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : ""} <button class="chip" data-act="reload">Refresh</button></p>
+  <p class="mut small">From the ${esc(S.short)} teacher tracker · read ${d.at ? d.at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : ""} <button class="chip" data-act="reload">Refresh</button> <button class="chip" data-act="gohist">Visit history</button></p>
   ${periodSelect(d)}
   <div class="kpis">
     <div class="kpi"><b>${ev.length}/${d.teachers.length}</b><span>Teachers evaluated</span></div>
@@ -149,6 +151,9 @@ function renderHome(d) {
     <span class="pct">${pct(s.avg)}<span class="g g${grade(s.avg)}">${s.avg == null ? "–" : grade(s.avg)}</span></span></li>`).join("")}</ol></div>
   <div class="card"><h2 style="margin-top:0">Not visited in ${esc(P.month)} (${notVisited.length})</h2>
   ${notVisited.length ? `<div class="chips">${notVisited.map(t => `<button class="chip" data-act="startvisit" data-t="${esc(t.name)}"${dir(t.name)}>${esc(t.name)}</button>`).join("")}</div><p class="small mut">Tap a name to start a class visit.</p>` : `<p class="mut">Every teacher has had a class visit this month.</p>`}</div>
+  ${(d.tom && d.tom[1] && d.tom[1][0]) ? `<div class="card"><h2 style="margin-top:0">🏆 Teacher of the Month</h2><p style="font-size:18px;margin:4px 0"${dir(d.tom[1][0])}><b>${esc(d.tom[1][0])}</b></p><p class="small mut">${esc(d.tom[2] ? d.tom[2][0] : "")}</p>
+    <p class="small">Stage winners: ${[1, 2, 3].map(i => d.tom[i] && d.tom[i][11] ? `${esc(d.tom[i][10])}: <b>${esc(d.tom[i][11])}</b>` : "").filter(Boolean).join(" · ")}</p>
+    <button class="btn green" data-act="notice" data-type="tom" data-t="${esc(d.tom[1][0])}">Send congratulations</button></div>` : ""}
   <div class="card"><h2 style="margin-top:0">Follow-ups due</h2>
   ${fus.length ? fus.map(v => `<div class="item"><div><b${dir(v.teacher)}>${esc(v.teacher)}</b><div class="small mut">${esc(v.planGoal || v.toolLabel || "")}</div></div><div class="row"><span class="tag" style="${v.followUp < today ? "color:var(--bad)" : ""}">${esc(nice(v.followUp))}</span><button class="chip" data-act="fudone" data-id="${esc(v.id)}">Done</button></div></div>`).join("") : `<p class="mut">No follow-ups due in the next 7 days.</p>`}</div>`;
 }
@@ -182,11 +187,15 @@ function renderProfile(d) {
   const lastArea = rows.filter(r => r.area).pop();
   const logs = d.vlog.filter(v => v.teacher === t.name).slice().reverse();
   const key = st.school + "|" + t.name;
+  const nApp = d.vlog.filter(v => v.teacher === t.name && v.type === "Appreciation").length, nWarn = d.vlog.filter(v => v.teacher === t.name && v.type === "Warning").length;
+  const pr = pdRow(d, t.name); const res = ((st.results || {})[st.school] || {})[t.name];
   view.innerHTML = `<button class="chip" data-act="back">← Teachers</button>
   <h1${dir(t.name)}>${esc(t.name)}</h1><p class="mut">${esc(t.subject)} · ${esc(t.stage)} · ${esc(t.classes)}</p>
   <div class="kpis"><div class="kpi"><b>${pct(pts.length ? pts[pts.length - 1].v : null)}</b><span>Latest week overall</span></div>
   <div class="kpi"><b>${cl && cl.periods ? pct(cl.preps / cl.periods) : "–"}</b><span>Classera lesson prep ${cl ? esc(cl.week) : ""}</span></div>
-  <div class="kpi"><b>${visits}</b><span>Class visits</span></div><div class="kpi"><b>${walks}</b><span>Walkthroughs</span></div></div>
+  <div class="kpi"><b>${visits}</b><span>Class visits</span></div><div class="kpi"><b>${walks}</b><span>Walkthroughs</span></div>
+  <div class="kpi"><b>🌟 ${nApp}</b><span>Appreciations</span></div><div class="kpi"><b>⚠️ ${nWarn}</b><span>Warnings</span></div>
+  <div class="kpi" data-act="pdteach2" data-t="${esc(t.name)}"><b>${pr ? esc(pr.hours || "0") + " h" : "–"}</b><span>PD ${pr ? esc(pr.badge || "") : ""}</span></div><div class="kpi"><b>${res ? pct(res.avg) : "–"}</b><span>Student results${res ? "" : " (after a sweep)"}</span></div></div>
   <div class="card"><h2 style="margin-top:0">Weekly overall</h2>${spark(pts)}${lastArea ? `<p class="small">Last area to improve: <b>${esc(lastArea.area)}</b> (${esc(lastArea.week.slice(0, 3))})</p>` : ""}</div>
   <div class="btns"><button class="btn" data-act="startvisit" data-t="${esc(t.name)}">Start class visit</button><button class="btn green" data-act="startwalk" data-t="${esc(t.name)}">Record walkthrough</button></div>
   <div class="btns"><button class="btn alt" data-act="notice" data-type="thanks" data-t="${esc(t.name)}">🌟 Appreciation</button><button class="btn alt" data-act="notice" data-type="warning" data-t="${esc(t.name)}">⚠️ Warning</button></div>
@@ -441,7 +450,9 @@ function newNotice(name, type) {
   noticeText(st.N); st.msg = {}; st.view = "notice"; render(); window.scrollTo(0, 0);
 }
 function noticeText(N) {
-  const d = st.data[N.school]; const t = (d.teachers || []).find(x => x.name === N.teacher) || { name: N.teacher }; const ar = /arab/i.test(t.lang || ""); const S = SCHOOLS[N.school];
+  const d = st.data[N.school];
+  if (N.type === "tom") { const msg = (d.tom && d.tom[6] && d.tom[6][0]) || ""; const t0 = (d.teachers || []).find(x => x.name === N.teacher) || { name: N.teacher }; const ar0 = /arab/i.test(t0.lang || "");
+    N.subject = ar0 ? `تهنئة: معلم الشهر – ${t0.name}` : `Congratulations: Teacher of the Month – ${t0.en || t0.name}`; N.body = msg || (ar0 ? `الأستاذ الفاضل/ ${t0.name}، تهانينا باختياركم معلم الشهر. ${OBS.ar}` : `Dear Mr. ${t0.en || t0.name}, congratulations on being chosen Teacher of the Month. ${OBS.name}, ${OBS.role}`); N.wa = N.body; return; } const t = (d.teachers || []).find(x => x.name === N.teacher) || { name: N.teacher }; const ar = /arab/i.test(t.lang || ""); const S = SCHOOLS[N.school];
   const rs = N.reasons; const note = (N.note || "").trim(); const wk = (d.weekMap[N.week] || {}).short || N.week;
   if (N.type === "thanks") {
     N.subject = ar ? `خطاب شكر وتقدير – ${t.name}` : `Letter of appreciation – ${t.en || t.name}`;
@@ -456,11 +467,11 @@ function noticeText(N) {
 }
 function renderNotice() {
   const N = st.N; const d = st.data[N.school]; const t = (d.teachers || []).find(x => x.name === N.teacher) || { name: N.teacher, lang: "Arabic" }; const ar = /arab/i.test(t.lang || "");
-  const thanks = N.type === "thanks"; const list = NOTICE[N.type][ar ? "ar" : "en"]; const m = st.msg;
+  const thanks = N.type !== "warning"; const isTom = N.type === "tom"; const list = isTom ? [] : NOTICE[N.type][ar ? "ar" : "en"]; const m = st.msg;
   const line = k => m[k] ? `<div class="status ${m[k + "Err"] ? "err" : "ok"}">${esc(m[k])}</div>` : "";
-  view.innerHTML = `<div class="row" style="justify-content:space-between"><button class="chip" data-act="nclose">✕ Close</button><span class="small mut">${thanks ? "Appreciation" : "Warning"}</span></div>
-  <h1${dir(t.name)}>${thanks ? "🌟" : "⚠️"} ${esc(t.name)}</h1><p class="mut small">${esc(t.subject || "")} · ${esc(SCHOOLS[N.school].short)} · message in ${esc(t.lang || "Arabic")}</p>
-  <div class="card${ar ? " rtl" : ""}"><h2 style="margin-top:0">${thanks ? (ar ? "سبب الشكر" : "Reason for appreciation") : (ar ? "سبب التنبيه" : "Reason for the warning")}</h2><p class="small mut">${ar ? "اختر سببًا أو أكثر؛ تُكتب الرسالة الرسمية تلقائيًا." : "Tap one or more; the official letter is written for you."}</p>
+  view.innerHTML = `<div class="row" style="justify-content:space-between"><button class="chip" data-act="nclose">✕ Close</button><span class="small mut">${isTom ? "Teacher of the Month" : thanks ? "Appreciation" : "Warning"}</span></div>
+  <h1${dir(t.name)}>${isTom ? "🏆" : thanks ? "🌟" : "⚠️"} ${esc(t.name)}</h1><p class="mut small">${esc(t.subject || "")} · ${esc(SCHOOLS[N.school].short)} · message in ${esc(t.lang || "Arabic")}</p>
+  <div class="card${ar ? " rtl" : ""}"${isTom ? ' hidden' : ""}><h2 style="margin-top:0">${thanks ? (ar ? "سبب الشكر" : "Reason for appreciation") : (ar ? "سبب التنبيه" : "Reason for the warning")}</h2><p class="small mut">${ar ? "اختر سببًا أو أكثر؛ تُكتب الرسالة الرسمية تلقائيًا." : "Tap one or more; the official letter is written for you."}</p>
   <div class="chips">${list.map(x => `<button class="chip" data-act="nreason" data-v="${esc(x)}" aria-pressed="${N.reasons.includes(x)}">${esc(x)}</button>`).join("")}</div>
   <div class="sel" style="grid-template-columns:1fr 1fr"><div><label class="f" for="nwk">Tracker week</label><select id="nwk" data-nbind="week" dir="ltr">${d.weeks.map(w => `<option${w.code === N.week ? " selected" : ""}>${esc(w.code)}</option>`).join("")}</select></div></div></div>
   <div class="card"><h2 style="margin-top:0">Letter</h2><p class="small"><b>${esc(N.subject)}</b></p><div${ar ? ' dir="rtl"' : ""} style="white-space:pre-line;line-height:1.6">${esc(N.body)}</div>
@@ -468,15 +479,150 @@ function renderNotice() {
   <label class="f" for="nnote">Add a sentence (optional)</label><input id="nnote" data-nbind="note" value="${esc(N.note)}"${ar ? ' dir="rtl"' : ""}></details></div>
   <div class="card"><h2 style="margin-top:0">Send</h2>${emailField({ school: N.school, teacher: N.teacher }, t, "nem")}
   <div class="btns"><button class="btn ${thanks ? "green" : ""}" data-act="nsend"${N.done.email ? " disabled" : ""}>${N.done.email ? "Email sent ✓" : "Email" + (thanks ? "" : " + record warning")}</button><button class="btn wa" data-act="nwa">WhatsApp</button></div>
-  <p class="small mut">${thanks ? "Also written as “Thanks” in this week's Weekly Evaluation and the Visit Log." : "Also written as “Warning” in this week's Weekly Evaluation (it counts −5 for Teacher of the Month) and the Visit Log."}</p>
+  <p class="small mut">${isTom ? "Also written to the Visit Log." : thanks ? "Also written as “Thanks” in this week's Weekly Evaluation and the Visit Log (+1 for Teacher of the Month)." : "Also written as “Warning” in this week's Weekly Evaluation (−1 for Teacher of the Month) and the Visit Log."}</p>
   ${line("nemail")}${line("ntrack")}${m.nwaLink ? `<p class="small"><a href="${esc(m.nwaLink)}" target="_blank" rel="noopener">Open WhatsApp chat with ${esc(t.name)}</a></p>` : ""}</div>`;
 }
 async function recordNotice(N, via) {
   if (N.done.track) return;
   const t = ((st.data[N.school] || {}).teachers || []).find(x => x.name === N.teacher) || {};
+  if (N.type === "tom") { try { await api("logRow", { school: N.school, log: [N.date, N.week, N.teacher, t.subject || "", "Teacher of the Month", N.subject, "", "", "", "", "", "", via, OBS.name, ""] }); N.done.track = true; st.msg.ntrack = "Written to the Visit Log."; st.msg.ntrackErr = 0; } catch (e) { st.msg.ntrack = "Sent (not logged: " + errText(e) + ")"; st.msg.ntrackErr = 1; } return; }
   const log = [N.date, N.week, N.teacher, t.subject || "", N.type === "thanks" ? "Appreciation" : "Warning", N.subject, "", "", "", "", N.reasons.join("; "), "", via, OBS.name, N.note || ""];
   try { await api("notice", { school: N.school, week: N.week, teacher: N.teacher, type: N.type === "thanks" ? "Thanks" : "Warning", log }); N.done.track = true; st.msg.ntrack = "Recorded in the tracker (" + (N.type === "thanks" ? "Thanks" : "Warning") + ", " + N.week.slice(0, 3) + ")."; st.msg.ntrackErr = 0; }
   catch (e) { st.msg.ntrack = /Unknown action/i.test(errText(e)) ? "Sent, but not recorded in the tracker yet: update the Apps Script to the new version (see Settings)." : "Not recorded in the tracker: " + errText(e); st.msg.ntrackErr = 1; }
+}
+
+/* ---------- Thursday sweep: Weekly Checklist + Weekly Evaluation for the whole school ---------- */
+const SWEEP_ITEMS = [["H", "Resources", "Yes"], ["R", "Grades on Classera", "Yes"], ["S", "Written work", "Yes"], ["U", "Punctual", "Yes"], ["V", "Parents", "Yes"],
+  ["W", "Duties", "Yes"], ["X", "Policies", "Yes"], ["Y", "Initiatives", ""], ["Z", "Flexibility", "Yes"]];
+const SYM = { "Yes": "✓", "To some extent": "½", "No": "✗", "": "—" };
+const CYCLE = ["Yes", "To some extent", "No", ""];
+const CK_TXT = { F: ["lesson plans", "plan"], G: ["objective"], H: ["resource", "plan"], I: ["strateg", "active"], J: ["differentiat"], K: ["technology"], L: ["assessment", "feedback"], M: ["time"], N: ["engagement", "positive"],
+  O: ["behaviour", "management"], P: ["assessment"], Q: ["feedback", "assessment"], R: ["assessment"], S: ["feedback", "correction"], U: ["time", "punctual"] };
+const CK_ACT = { F: ["upload lesson plans", "coaching"], G: ["coaching", "model lesson"], H: ["coaching"], I: ["new strategy", "model lesson"], J: ["workshop", "coaching"], K: ["workshop", "new strategy"], L: ["new strategy", "coaching"], M: ["follow-up", "coaching"],
+  N: ["peer visit", "model lesson"], O: ["coaching", "model lesson"], P: ["new strategy"], Q: ["coaching"], R: ["follow-up"], S: ["follow-up"], U: ["follow-up"] };
+const STRONG_ORDER = ["I", "N", "O", "G", "L", "P", "Q", "K", "F", "M"];
+const ci = c => c.charCodeAt(0) - 65; /* column letter -> index in a row array */
+const band = (x, cuts) => x == null ? null : x >= cuts[0] ? 5 : x >= cuts[1] ? 4 : x >= cuts[2] ? 3 : x >= cuts[3] ? 2 : 1;
+async function loadSweep(k, week) {
+  st.SW = { school: k, week, loading: true }; render();
+  try {
+    const r = await api("sweepLoad", { school: k, week });
+    const vals = {}; (r.ck || []).forEach(x => { vals[x.teacher] = {}; SWEEP_ITEMS.forEach(([c, , def]) => { vals[x.teacher][c] = x.v[ci(c)] || def; }); });
+    st.results = st.results || {}; st.results[k] = r.results || {};
+    st.SW = { school: k, week, ck: r.ck || [], ev: r.ev || [], results: r.results || {}, vals, loading: false };
+  } catch (e) { st.SW = { school: k, week, error: errText(e) }; }
+  render();
+}
+function pdRow(d, name) { return d.pd && d.pd.rows.find(r => r.name === name); }
+function pdThisWeek(d, name, week) {
+  const w = d.weekMap[week]; const r = pdRow(d, name); if (!w || !r) return "";
+  const end = new Date(w.start.getTime() + 7 * 864e5);
+  const ses = d.pd.sessions.filter(x => x.date && new Date(x.date + "T12:00:00") >= w.start && new Date(x.date + "T12:00:00") < end);
+  if (!ses.length) return "";
+  return ses.some(x => /^(Attended|Catch-up)/.test(r.cells[ci(x.col) - 1] || "")) ? "Yes" : ses.some(x => /Absent/.test(r.cells[ci(x.col) - 1] || "")) ? "No" : "";
+}
+function autoEval(d, S, t) {
+  const c = S.ck.find(x => x.teacher === t.name); const e = S.ev.find(x => x.teacher === t.name); if (!c || !e) return null;
+  const row = c.v.slice(); Object.entries(S.vals[t.name] || {}).forEach(([col, v]) => row[ci(col)] = v);
+  const pdv = pdThisWeek(d, t.name, S.week); if (pdv) row[ci("T")] = pdv;
+  const ev = {}; const has = col => (e.v[ci(col)] || "") !== "";
+  const res = S.results[t.name]; if (res && res.n >= 3) ev.J = band(res.avg, [.9, .8, .7, .6]);
+  const p = pdRow(d, t.name); const att = p && p.att ? num(p.att) : null;
+  if (att != null) { const extra = (p.cells || []).some(x => /applied|product/.test(x)) || p.cells[ci("S") - 1] === "Yes"; ev.K = att >= .9 ? (extra ? 5 : 4) : att >= .75 ? 3 : att >= .5 ? 2 : 1; }
+  if (!has("H")) { const w = d.vlog.filter(v => v.teacher === t.name && v.week === S.week && v.type === "Walkthrough").map(v => num((v.score || "").match(/\d+%/) ? v.score.match(/\d+%/)[0] : null)).filter(x => x != null);
+    if (w.length) ev.H = band(Math.max(...w), [.9, .75, .6, .4]); }
+  const sc = v => v === "Yes" ? 1 : v === "To some extent" ? .5 : v === "No" ? 0 : null;
+  const crit = Object.keys(CK_TXT).map(col => ({ col, s: sc(row[ci(col)]) })).filter(x => x.s != null);
+  const weak = crit.slice().sort((a, b) => a.s - b.s)[0];
+  const strong = STRONG_ORDER.map(col => crit.find(x => x.col === col)).find(x => x && x.s === 1);
+  if (!has("O") && weak && weak.s < 1) ev.O = pickFrom(d.opts.a, CK_TXT[weak.col]);
+  if (!has("P") && weak && weak.s < 1) ev.P = pickFrom(d.opts.p, CK_ACT[weak.col]);
+  if (!has("N") && strong) ev.N = pickFrom(d.opts.s, CK_TXT[strong.col].concat(["engagement", "planned"]));
+  const ck = {}; SWEEP_ITEMS.forEach(([col]) => { const v = (S.vals[t.name] || {})[col]; if (v !== undefined && v !== (c.v[ci(col)] || "")) ck[col] = v; });
+  if (pdv && pdv !== c.v[ci("T")]) ck.T = pdv;
+  return { ck, ev, pdv, row };
+}
+function renderSweep(d) {
+  const k = st.school; const S = st.SW;
+  if (!S || S.school !== k || (!S.loading && !S.ck && !S.error)) { loadSweep(k, (S && S.school === k && S.week) || d.current); view.innerHTML = `<div class="loading">Reading this week's checklist…</div>`; return; }
+  if (S.loading) { view.innerHTML = `<div class="loading">Reading this week's checklist…</div>`; return; }
+  const m = st.msg; const line = k2 => m[k2] ? `<div class="status ${m[k2 + "Err"] ? "err" : "ok"}">${esc(m[k2])}</div>` : "";
+  const wsel = `<label class="f" for="swk">Week</label><select id="swk" data-act="swweek">${d.weeks.map(w => `<option${w.code === S.week ? " selected" : ""}>${esc(w.code)}</option>`).join("")}</select>`;
+  if (S.error) { view.innerHTML = `<h1>Thursday sweep</h1>${wsel}<div class="card"><p class="status err">${esc(S.error)}</p><p class="small mut">${/Unknown action/.test(S.error) ? "Update the Apps Script to the new version (see the update steps)." : ""}</p><button class="btn" data-act="swreload">Try again</button></div>`; return; }
+  const col = v => v === "Yes" ? "ok" : v === "No" ? "bad" : v === "To some extent" ? "mid" : "";
+  const cards = d.teachers.map(t => {
+    const a = autoEval(d, S, t); if (!a) return "";
+    const ev = a.ev; const bits = [ev.H ? `Observation ${ev.H}/5 (walk)` : "", ev.J ? `Results ${ev.J}/5` : "", ev.K ? `Growth ${ev.K}/5` : "", a.pdv ? `PD ${a.pdv}` : ""].filter(Boolean).join(" · ");
+    return `<div class="ind"><h3${dir(t.name)}>${esc(t.name)}</h3><div class="small mut">${esc(t.subject)}${bits ? " · " + esc(bits) : ""}</div>
+      <div class="chips">${SWEEP_ITEMS.map(([c, l]) => { const v = (S.vals[t.name] || {})[c] || ""; return `<button class="chip sw sm ${col(v)}" data-act="swtap" data-t="${esc(t.name)}" data-c="${c}" aria-label="${esc(l)}: ${esc(v || "blank")}">${esc(l)} <b>${SYM[v] || "—"}</b></button>`; }).join("")}</div></div>`;
+  }).join("");
+  view.innerHTML = `<h1>Thursday sweep</h1><p class="mut small">${esc(SCHOOLS[k].short)} · everything is already set to Yes. Tap only the exceptions (✓ Yes → ½ Partly → ✗ No → — blank), then save.</p>${wsel}
+  <div class="card"><h2 style="margin-top:0">Filled automatically when you save</h2><ul class="small" style="margin:4px 0;padding-inline-start:18px">
+    <li><b>Attends PD</b> from the PD Tracker (sessions held this week)</li><li><b>Student Results (1–5)</b> from the Student Tracker: 90%+ = 5 · 80% = 4 · 70% = 3 · 60% = 2</li>
+    <li><b>Professional Growth (1–5)</b> from PD attendance, “+ applied” and coaching</li><li><b>Classroom Observation</b> from a walkthrough when there was no class visit</li>
+    <li><b>Strength / Area / Action</b> from the strongest and weakest checklist items, only where still empty</li></ul></div>
+  <div class="card">${cards || `<p class="empty">No rows for this week in the Weekly Checklist.</p>`}</div>
+  <div class="btns"><button class="btn green" data-act="swsave">Save sweep to the tracker (${esc(S.week.slice(0, 3))})</button></div>${line("sw")}
+  <div class="card"><h2 style="margin-top:0">Weekly result messages</h2><p class="small mut">Sets Message Type to “Evaluation” and emails each evaluated teacher the ready message from the Weekly Evaluation.</p>
+  <button class="btn alt" data-act="swmsg">${S.preview ? `Send to ${S.preview.sent.length} teachers now` : "Check who will get it"}</button>${S.preview && S.preview.skipped.length ? `<p class="small mut">Skipped: ${esc(S.preview.skipped.join(", "))}</p>` : ""}${line("swm")}</div>`;
+}
+
+/* ---------- PD screen ---------- */
+const PD_LINK = [[/designing the 60/i, ["1.1", "1.2"]], [/agency|collaboration/i, ["3.1", "3.3"]], [/questioning/i, ["2.1", "2.3"]], [/formative|feedback/i, ["4.1", "4.2"]],
+  [/authentic products/i, ["3.2", "2.3"]], [/inclusive|differentiation/i, ["2.2"]], [/digital|ai for/i, ["2.4"]]];
+const dnice = s => s ? new Date(s + "T12:00:00").toLocaleDateString("en-GB", { weekday: "short", day: "2-digit", month: "short", year: "numeric" }) : "";
+const daysTo = s => Math.round((new Date(s + "T12:00:00") - new Date(iso(new Date()) + "T12:00:00")) / 864e5);
+async function pdSave(k, updates) { const r = await api("pdSave", { school: k, updates }); if (r.pd) st.data[k].pd = r.pd; return r; }
+function renderPD(d) {
+  const k = st.school; const pd = d.pd; const m = st.msg; const line = k2 => m[k2] ? `<div class="status ${m[k2 + "Err"] ? "err" : "ok"}">${esc(m[k2])}</div>` : "";
+  if (!pd) { view.innerHTML = `<h1>Professional development</h1><div class="card"><p class="mut">The PD Tracker isn't loaded. Update the Apps Script to the new version, then tap Refresh on Home.</p></div>`; return; }
+  const today = iso(new Date()); const ses = pd.sessions.filter(x => x.date).slice().sort((a, b) => a.date < b.date ? -1 : 1);
+  const cell = (r, col) => (r.cells[ci(col) - 1] || "");
+  if (st.PDA) { /* attendance for one session */
+    const x = pd.sessions.find(s2 => s2.col === st.PDA.col); const A = st.PDA.vals;
+    view.innerHTML = `<button class="chip" data-act="pdback">← PD</button><h1>${esc(x.title)}</h1><p class="mut small">${esc(dnice(x.date))} · ${x.hours} h · ${x.kind === "core" ? "core session" : "PLC clinic"}</p>
+    <div class="card"><p class="small mut">Everyone is marked ${x.date <= today ? "Attended" : "—"}. Tap a name to change it${x.kind === "core" ? "; tap ＋applied when the teacher has applied it in class (Nabd also does this automatically from class visits)" : "; tap ＋product for a submitted PLC product"}.</p>
+    ${pd.rows.map(r => { const v = A[r.name] || ""; return `<div class="item"><div${dir(r.name)}><b>${esc(r.name)}</b></div><div class="row" style="gap:6px"><button class="chip sw ${/Absent/.test(v) ? "bad" : /Catch/.test(v) ? "mid" : v ? "ok" : ""}" data-act="pdcyc" data-t="${esc(r.name)}">${esc((v || "—").replace(/ \+ (applied|product)/, ""))}</button>${/Attended|Catch/.test(v) ? `<button class="chip" data-act="pdplus" data-t="${esc(r.name)}" aria-pressed="${/\+/.test(v)}">＋${x.kind === "core" ? "applied" : "product"}</button>` : ""}</div></div>`; }).join("")}</div>
+    <div class="btns"><button class="btn green" data-act="pdatt">Save attendance</button></div>${line("pd")}`;
+    return;
+  }
+  if (st.PDT) { /* one teacher */
+    const r = pdRow(d, st.PDT); if (!r) { st.PDT = null; return renderPD(d); }
+    const missed = ses.filter(x => x.date < today && !/^(Attended|Catch-up)/.test(cell(r, x.col)));
+    const nxt = ses.find(x => x.date > today);
+    const yn = (col, l) => `<button class="chip sw ${cell(r, col) === "Yes" ? "ok" : ""}" data-act="pdyn" data-c="${col}">${esc(l)}: <b>${esc(cell(r, col) || "—")}</b></button>`;
+    const cnt = (col, l) => `<div class="row" style="gap:6px;align-items:center"><span class="small">${esc(l)}</span><button class="chip" data-act="pdcnt" data-c="${col}" data-v="-1">−</button><b>${esc(cell(r, col) || "0")}</b><button class="chip" data-act="pdcnt" data-c="${col}" data-v="1">＋</button></div>`;
+    view.innerHTML = `<button class="chip" data-act="pdback">← PD</button><h1${dir(r.name)}>${esc(r.name)}</h1>
+    <div class="kpis"><div class="kpi"><b>${esc(r.hours || "0")}</b><span>Credit hours / 32</span></div><div class="kpi"><b>${esc(r.points || "0")}</b><span>Points</span></div><div class="kpi"><b>${esc(r.badge || "—")}</b><span>Badge</span></div><div class="kpi"><b>${esc(r.att || "–")}</b><span>Attendance</span></div></div>
+    <div class="card"><h2 style="margin-top:0">What's next</h2>${nxt ? `<p>Next session: <b>${esc(nxt.title)}</b> · ${esc(dnice(nxt.date))} (in ${daysTo(nxt.date)} days)</p>` : ""}
+    ${missed.length ? `<p class="small">Catch-up needed: ${missed.map(x => `<b>${esc(x.title)}</b>`).join(" · ")}</p>` : `<p class="small mut">No missed sessions.</p>`}
+    ${cell(r, "Q") !== "Yes" ? `<p class="small">Peer observation (half-term 1) not done yet.</p>` : cell(r, "R") !== "Yes" ? `<p class="small">Peer observation (half-term 2) not done yet.</p>` : ""}
+    ${cell(r, "S") !== "Yes" ? `<p class="small">Coaching cycle: completes automatically when a class visit's follow-up is marked Done.</p>` : ""}</div>
+    <div class="card"><h2 style="margin-top:0">Record</h2><div class="chips">${yn("Q", "Peer observation HT1")}${yn("R", "Peer observation HT2")}${yn("S", "Coaching cycle")}${yn("T", "Impact portfolio")}${yn("W", "Presented at showcase")}${yn("X", "On-time bonus")}</div>
+    ${cnt("U", "Lessons modelled / PLCs facilitated")}${cnt("V", "Resources shared & adopted")}</div>${line("pd")}`;
+    return;
+  }
+  const nxt = ses.find(x => x.date >= today); const past = ses.filter(x => x.date <= today);
+  const recorded = x => pd.rows.filter(r => cell(r, x.col)).length;
+  const catchup = pd.rows.map(r => ({ r, miss: past.filter(x => !/^(Attended|Catch-up)/.test(cell(r, x.col)) && recorded(x)) })).filter(o => o.miss.length);
+  view.innerHTML = `<h1>Professional development</h1><p class="mut small">${esc(SCHOOLS[k].short)} · Deep Learning pathway (32 credit hours) · from the PD Tracker</p>
+  ${nxt ? `<div class="card"><h2 style="margin-top:0">Next session</h2><p style="font-size:18px;margin:4px 0"><b>${esc(nxt.title)}</b></p><p class="mut">${esc(dnice(nxt.date))} · ${nxt.hours} h · ${nxt.kind === "core" ? "core session" : "PLC clinic"} · ${daysTo(nxt.date) === 0 ? "today" : "in " + daysTo(nxt.date) + " days"}</p>
+    <button class="btn" data-act="pdopen" data-c="${nxt.col}">Take attendance</button><p class="small mut">Teachers with an email get a reminder at 5 pm the day before (after you run setupDaily once in the Apps Script).</p></div>` : ""}
+  <div class="card"><h2 style="margin-top:0">Sessions</h2>${ses.map(x => `<div class="item" data-act="pdopen" data-c="${x.col}"><div><b>${esc(x.title)}</b><div class="small mut">${esc(dnice(x.date))} · ${x.hours} h${x.kind === "plc" ? " · PLC" : ""}</div></div><span class="tag">${x.date > today ? "upcoming" : recorded(x) ? recorded(x) + "/" + pd.rows.length : "not recorded"}</span></div>`).join("")}</div>
+  <div class="card"><h2 style="margin-top:0">Catch-up needed (${catchup.length})</h2>${catchup.length ? catchup.map(o => `<div class="item" data-act="pdteach" data-t="${esc(o.r.name)}"><div><b${dir(o.r.name)}>${esc(o.r.name)}</b><div class="small mut">${esc(o.miss.map(x => x.title).join(" · "))}</div></div></div>`).join("") : `<p class="mut">Nobody has missed a recorded session.</p>`}</div>
+  <div class="card"><h2 style="margin-top:0">Teachers</h2>${pd.rows.map(r => `<div class="item" data-act="pdteach" data-t="${esc(r.name)}"><div><b${dir(r.name)}>${esc(r.name)}</b><div class="small mut">${esc(r.hours || 0)} h · ${esc(r.points || 0)} pts · attendance ${esc(r.att || "–")}</div></div><span class="tag">${esc(r.badge || "—")}</span></div>`).join("")}</div>`;
+}
+/* After a class visit: a PD session the teacher attended becomes "+ applied" when the linked indicator is rated 3 or 4. */
+async function pdAutoApplied(V) {
+  const d = st.data[V.school]; const r = pdRow(d, V.teacher); if (!d.pd || !r || !/^ip_/.test(V.toolId)) return [];
+  const ups = [];
+  d.pd.sessions.filter(x => x.kind === "core").forEach(x => {
+    const link = PD_LINK.find(([re]) => re.test(x.title)); if (!link) return;
+    const v = r.cells[ci(x.col) - 1] || ""; if (!/^(Attended|Catch-up)$/.test(v)) return;
+    if (link[1].some(n => V.data.ratings[n] >= 3)) ups.push({ teacher: V.teacher, col: x.col, value: v + " + applied" });
+  });
+  if (ups.length) await pdSave(V.school, ups);
+  return ups.map(u => (d.pd.sessions.find(x => x.col === u.col) || {}).title);
 }
 
 /* ---------- report / pdf ---------- */
@@ -664,7 +810,7 @@ document.querySelector(".seg").addEventListener("click", e => {
   if (!st.data[st.school] || st.data[st.school].error) loadSchool(st.school); else render();
 });
 document.querySelector(".tabs").addEventListener("click", e => {
-  const b = e.target.closest("button[data-v]"); if (!b) return; st.view = b.dataset.v; st.msg = {}; render(); window.scrollTo(0, 0);
+  const b = e.target.closest("button[data-v]"); if (!b) return; st.view = b.dataset.v; st.msg = {}; st.PDA = null; st.PDT = null; render(); window.scrollTo(0, 0);
 });
 view.addEventListener("input", e => {
   const el = e.target;
@@ -677,6 +823,7 @@ view.addEventListener("change", async e => {
   const el = e.target; const P = st.period[st.school];
   if (el.dataset.act === "pmonth") { P.month = el.value; P.week = "all"; render(); }
   if (el.dataset.act === "pweek") { P.week = el.value; render(); }
+  if (el.dataset.act === "swweek") { loadSweep(st.school, el.value); }
   if (el.dataset.act === "semail") saveEmail(el.dataset.k, el.value);
   if (el.dataset.nbind === "week" && st.N) { st.N.week = el.value; noticeText(st.N); render(); }
   if (el.dataset.nbind === "note" && st.N) render();
@@ -715,10 +862,40 @@ view.addEventListener("click", async e => {
     else if (a === "plan") await makePlan();
     else if (a === "tracker") {
       b.disabled = true; st.msg.tracker = "Writing to the tracker…"; st.msg.trackerErr = 0; render();
-      const done = await updateTracker(V); V.done.tracker = true; await saveVisitDb(V); save();
-      st.msg.tracker = "Updated: " + done.join(" · "); render(); loadSchool(V.school).then(() => { if (st.view === "visit" || st.view === "walk") render(); });
+      const done = await updateTracker(V); V.done.tracker = true; await saveVisitDb(V); save(); let ap = []; try { ap = await pdAutoApplied(V); } catch (x) { }
+      st.msg.tracker = "Updated: " + done.join(" · ") + (ap.length ? " · PD “+ applied”: " + ap.join(", ") : ""); render(); loadSchool(V.school).then(() => { if (st.view === "visit" || st.view === "walk") render(); });
     }
+    else if (a === "swreload") loadSweep(st.school, (st.SW || {}).week || st.data[st.school].current);
+    else if (a === "swtap") { const S = st.SW; const o = S.vals[b.dataset.t] = S.vals[b.dataset.t] || {}; const cur = o[b.dataset.c] || ""; o[b.dataset.c] = CYCLE[(CYCLE.indexOf(cur) + 1) % CYCLE.length]; st.msg = {}; render(); }
+    else if (a === "swsave") {
+      const S = st.SW; const d = st.data[S.school]; const w = d.weekMap[S.week]; const thu = w ? new Date(w.start.getTime() + 4 * 864e5) : new Date();
+      const date = "Thu " + String(thu.getDate()).padStart(2, "0") + "/" + String(thu.getMonth() + 1).padStart(2, "0") + "/" + thu.getFullYear();
+      const rows = d.teachers.map(t => { const x = autoEval(d, S, t); if (!x) return null; const ev = {}; Object.entries(x.ev).forEach(([c, v]) => { if (v != null && v !== "") ev[c] = v; }); return { teacher: t.name, ck: x.ck, ev, date }; }).filter(Boolean);
+      b.disabled = true; st.msg.sw = "Saving…"; st.msg.swErr = 0; render();
+      const r = await api("sweepSave", { school: S.school, week: S.week, rows }); st.msg.sw = "Saved: " + r.done.join(" · ") + "."; S.preview = null;
+      await loadSweep(S.school, S.week); st.msg.sw = "Saved: " + r.done.join(" · ") + "."; render(); loadSchool(S.school);
+    }
+    else if (a === "swmsg") {
+      const S = st.SW; b.disabled = true;
+      if (!S.preview) { S.preview = await api("weeklySend", { school: S.school, week: S.week, dryRun: true }); st.msg.swm = S.preview.sent.length ? `${S.preview.sent.length} teachers will get their weekly result. Tap again to send.` : "Nobody to send to yet: save the sweep first and make sure the teachers are evaluated."; st.msg.swmErr = 0; render(); }
+      else { const r = await api("weeklySend", { school: S.school, week: S.week }); st.msg.swm = `Sent to ${r.sent.length} teachers.` + (r.skipped.length ? ` Skipped: ${r.skipped.join(", ")}.` : ""); S.preview = null; render(); }
+    }
+    else if (a === "pdopen") { const d = st.data[st.school]; const x = d.pd.sessions.find(s2 => s2.col === b.dataset.c); const vals = {};
+      d.pd.rows.forEach(r => { const v = r.cells[ci(x.col) - 1] || ""; vals[r.name] = v || (x.date && x.date <= iso(new Date()) ? "Attended" : ""); });
+      st.PDA = { col: x.col, vals, kind: x.kind }; st.msg = {}; render(); window.scrollTo(0, 0); }
+    else if (a === "pdback") { st.PDA = null; st.PDT = null; st.msg = {}; render(); }
+    else if (a === "pdteach") { st.PDT = b.dataset.t; st.msg = {}; render(); window.scrollTo(0, 0); }
+    else if (a === "pdcyc") { const A = st.PDA.vals; const v = (A[b.dataset.t] || "").replace(/ \+ (applied|product)/, ""); const order = st.PDA.kind === "core" ? ["Attended", "Absent", "Catch-up"] : ["Attended", "Absent"]; A[b.dataset.t] = order[(order.indexOf(v) + 1) % order.length]; render(); }
+    else if (a === "pdplus") { const A = st.PDA.vals; const v = A[b.dataset.t] || ""; const tag = st.PDA.kind === "core" ? " + applied" : " + product"; A[b.dataset.t] = /\+/.test(v) ? v.replace(/ \+ (applied|product)/, "") : v + tag; render(); }
+    else if (a === "pdatt") { const k = st.school; const d = st.data[k]; const col = st.PDA.col;
+      const ups = d.pd.rows.filter(r => (st.PDA.vals[r.name] || "") !== (r.cells[ci(col) - 1] || "") && st.PDA.vals[r.name]).map(r => ({ teacher: r.name, col, value: st.PDA.vals[r.name] }));
+      b.disabled = true; st.msg.pd = "Saving…"; render(); const r = await pdSave(k, ups); st.msg.pd = "Saved " + r.done.join(" ") + " to the PD Tracker."; st.msg.pdErr = 0; render(); }
+    else if (a === "pdyn" || a === "pdcnt") { const k = st.school; const d = st.data[k]; const r = pdRow(d, st.PDT); const col = b.dataset.c; const cur = r.cells[ci(col) - 1] || "";
+      const value = a === "pdyn" ? (cur === "Yes" ? "No" : "Yes") : Math.max(0, (parseInt(cur, 10) || 0) + +b.dataset.v);
+      r.cells[ci(col) - 1] = String(value); render(); const res = await pdSave(k, [{ teacher: st.PDT, col, value }]); st.msg.pd = "Saved to the PD Tracker."; st.msg.pdErr = 0; render(); }
     else if (a === "notice") newNotice(b.dataset.t, b.dataset.type);
+    else if (a === "pdteach2") { st.view = "pd"; st.PDT = b.dataset.t; st.PDA = null; render(); window.scrollTo(0, 0); }
+    else if (a === "gohist") { st.view = "history"; render(); window.scrollTo(0, 0); }
     else if (a === "nclose") { const back = st.N && st.N.back; st.N = null; st.msg = {}; st.view = back === "visit" || back === "walk" ? back : (st.teacher ? "profile" : "home"); render(); }
     else if (a === "nreason") { const N = st.N; const i = N.reasons.indexOf(b.dataset.v); i < 0 ? N.reasons.push(b.dataset.v) : N.reasons.splice(i, 1); noticeText(N); render(); }
     else if (a === "nsend") {
@@ -740,7 +917,7 @@ view.addEventListener("click", async e => {
       if (!/^\S+@\S+\.\S+$/.test(to)) throw new Error("Choose the teacher's email first.");
       b.disabled = true;
       if (!V.done.tracker) { st.msg.tracker = "Writing to the tracker…"; st.msg.trackerErr = 0; render();
-        try { const done = await updateTracker(V); V.done.tracker = true; save(); st.msg.tracker = "Tracker: " + done.join(" · "); loadVisits(); }
+        try { const done = await updateTracker(V); V.done.tracker = true; save(); let ap = []; try { ap = await pdAutoApplied(V); } catch (x) { } st.msg.tracker = "Tracker: " + done.join(" · ") + (ap.length ? " · PD “+ applied”: " + ap.join(", ") : ""); loadVisits(); }
         catch (x) { st.msg.tracker = errText(x); st.msg.trackerErr = 1; render(); return; } }
       if (!V.done.email) { st.msg.email = "Sending the email…"; st.msg.emailErr = 0; render();
         try { await sendEmail(V); V.done.email = true; save(); st.msg.email = "Email sent to " + to + " with the PDF attached."; }
@@ -761,12 +938,13 @@ view.addEventListener("click", async e => {
       st.msg.wa = nb ? "" : "No mobile number in the tracker for this teacher; choose the chat in WhatsApp."; render();
     }
     else if (a === "savepdf") { await savePdf(V); st.msg.wa = "PDF saved."; render(); }
-    else if (a === "fudone") { const id = b.dataset.id; const v = st.visits.find(x => x.id === id); if (v) { v.followDone = true; render(); await api("followDone", { id }); } }
+    else if (a === "fudone") { const id = b.dataset.id; const v = st.visits.find(x => x.id === id); if (v) { v.followDone = true; render(); await api("followDone", { id });
+      if (v.toolId !== "walk" && st.data[v.school] && pdRow(st.data[v.school], v.teacher)) { try { await pdSave(v.school, [{ teacher: v.teacher, col: "S", value: "Yes" }]); } catch (x) { } } } }
     else if (a === "savecfg") { st.cfg = { url: $("#cu").value.trim(), pin: $("#cp").value.trim() }; try { localStorage.setItem("nabd.cfg", JSON.stringify(st.cfg)); } catch (x) { } st.msg.cfg = "Testing\u2026"; st.msg.cfgErr = 0; render(); await api("ping"); st.msg = {}; st.view = "home"; boot(); }
     else if (a === "install") { if (st.bip) { st.bip.prompt(); st.bip = null; render(); } }
     else if (a === "hopen") { const v = st.visits.find(x => x.id === b.dataset.id); if (v) { const c = JSON.parse(JSON.stringify(v)); st.school = c.school; if (c.toolId === "walk") { c.step = 1; st.W = c; st.view = "walk"; } else { c.step = 3; st.V = c; st.view = "visit"; } st.pdf = null; st.pdfErr = 0; st.msg = {}; render(); } }
   } catch (x) {
-    const k = a === "tracker" ? "tracker" : a === "email" || a === "allsend" ? "email" : a === "plan" ? "plan" : a === "savecfg" ? "cfg" : a === "nsend" ? "nemail" : "wa";
+    const k = a === "tracker" ? "tracker" : a === "email" || a === "allsend" ? "email" : a === "plan" ? "plan" : a === "savecfg" ? "cfg" : a === "nsend" ? "nemail" : a === "swsave" ? "sw" : a === "swmsg" ? "swm" : /^pd/.test(a) ? "pd" : "wa";
     st.msg[k] = errText(x); st.msg[k + "Err"] = 1; render();
   }
 });
