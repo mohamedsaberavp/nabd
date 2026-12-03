@@ -1,7 +1,7 @@
 {
 const SCHOOLS = {
-  amjad: { key: "amjad", short: "Al-Amjad", name: "Al-Amjad International School", logo: "amjad.png", acc: "#1597cf" },
-  nahda: { key: "nahda", short: "Al-Nahda", name: "Al-Nahda International School", logo: "nahda.png", acc: "#1b84a6" }
+  amjad: { key: "amjad", short: "Al-Amjad", name: "Al-Amjad International School", logo: "amjad.png", acc: "#1597cf", ar: "مدارس الأمجاد العالمية" },
+  nahda: { key: "nahda", short: "Al-Nahda", name: "Al-Nahda International School", logo: "nahda.png", acc: "#1b84a6", ar: "مدارس المتقدمة العالمية – النهضة" }
 };
 const GS = "Google Sheets", GM = "Gmail";
 const TOOLS = window.NABD_TOOLS;
@@ -52,7 +52,9 @@ async function loadSchool(k) {
     const tch = R.teachers, ev = R.ev, wk = R.weeks, opt = R.opts, cl = R.classera, log = R.log;
     Object.assign(st.emails, R.emails || {});
     const evNames = new Set(ev.map(r => r[1]).filter(Boolean));
-    const teachers = tch.filter(r => r[0] && r[0] !== "Total" && (!evNames.size || evNames.has(r[0]))).map(r => ({ name: r[0], subject: r[1] || "", stage: r[2] || "", periods: r[3], nat: r[4], mobile: r[5] || "", classes: r[12] || "", en: r[13] || r[0], lang: r[14] || "Arabic" }));
+    const teachers = tch.filter(r => r[0] && r[0] !== "Total" && (!evNames.size || evNames.has(r[0]))).map(r => ({ name: r[0], subject: r[1] || "", stage: r[2] || "", periods: r[3], nat: r[4], mobile: r[5] || "", classes: r[12] || "", en: r[13] || r[0], lang: r[14] || "Arabic", email: /@/.test(r[15] || "") ? String(r[15]).trim() : "" }));
+    teachers.forEach(t => { const key = k + "|" + t.name; if (!st.emails[key] && t.email) st.emails[key] = t.email; });
+    const emailList = [...new Set(teachers.map(t => t.email).concat((R.otherEmails || []).map(r => String(r[0] || "").trim())).filter(x => /@/.test(x)))];
     const weeks = wk.map(r => parseWeek(r[0])).filter(Boolean);
     const weekMap = {}; weeks.forEach(w => weekMap[w.code] = w);
     const rows = ev.map((r, i) => ({ row: i + 3, week: r[0], teacher: r[1], grade: r[2], overall: num(r[4]), rating: r[5], checklist: num(r[6]), obs: num(r[7]), lp: num(r[8]), visits: num(r[11]) || 0, walks: num(r[12]) || 0, strength: r[13] || "", area: r[14] || "", action: r[15] || "" })).filter(r => r.week && r.teacher);
@@ -61,7 +63,7 @@ async function loadSchool(k) {
     const classera = cl.filter(r => r[0] && r[1]).map(r => ({ week: r[0], teacher: r[1], periods: num(r[3]), preps: num(r[4]) }));
     const vlog = log.filter(r => r[0]).map(r => ({ date: r[0], week: r[1], teacher: r[2], subject: r[3], type: r[4], tool: r[5], score: r[6], score5: r[7], strength: r[8], area: r[9], action: r[10], follow: r[11], sent: r[12] }));
     const tt = (R.timetable || []).filter(r => r[0] && r[2]).map(r => ({ teacher: r[0], day: r[2], period: String(r[3]), time: r[4] || "", subject: r[5] || "", cls: r[6] || "" }));
-    st.data[k] = { loading: false, teachers, weeks, weekMap, rows, current: cur && cur.code, classera, vlog, tt,
+    st.data[k] = { loading: false, teachers, weeks, weekMap, rows, current: cur && cur.code, classera, vlog, tt, emailList,
       opts: { s: opt.map(r => r[0]).filter(Boolean), a: opt.map(r => r[1]).filter(Boolean), p: opt.map(r => r[2]).filter(Boolean) }, at: new Date() };
     if (!st.period[k] && cur) st.period[k] = { month: cur.month, week: "all" };
   } catch (e) { st.data[k] = { loading: false, error: errText(e) }; }
@@ -103,6 +105,7 @@ function render() {
   if (st.view === "visit" && st.V) { if (okd(st.V)) return renderVisit(); view.innerHTML = `<div class="loading">Opening the visit\u2026</div>`; return; }
   if (st.view === "walk" && st.W) { if (okd(st.W)) return renderWalk(); view.innerHTML = `<div class="loading">Opening the walkthrough\u2026</div>`; return; }
   if (st.view === "history") return renderHistory();
+  if (st.view === "notice" && st.N) { if (st.data[st.N.school] && st.data[st.N.school].weeks) return renderNotice(); }
   if (!d || d.loading && !d.teachers) { view.innerHTML = `<div class="loading">Reading the ${esc(SCHOOLS[st.school].short)} tracker…</div>`; return; }
   if (d.error) { view.innerHTML = `<div class="card"><h2>Couldn't read the tracker</h2><p class="status err">${esc(d.error)}</p><button class="btn" data-act="reload">Try again</button></div>`; return; }
   if (st.view === "teachers") return renderTeachers(d);
@@ -186,8 +189,9 @@ function renderProfile(d) {
   <div class="kpi"><b>${visits}</b><span>Class visits</span></div><div class="kpi"><b>${walks}</b><span>Walkthroughs</span></div></div>
   <div class="card"><h2 style="margin-top:0">Weekly overall</h2>${spark(pts)}${lastArea ? `<p class="small">Last area to improve: <b>${esc(lastArea.area)}</b> (${esc(lastArea.week.slice(0, 3))})</p>` : ""}</div>
   <div class="btns"><button class="btn" data-act="startvisit" data-t="${esc(t.name)}">Start class visit</button><button class="btn green" data-act="startwalk" data-t="${esc(t.name)}">Record walkthrough</button></div>
+  <div class="btns"><button class="btn alt" data-act="notice" data-type="thanks" data-t="${esc(t.name)}">🌟 Appreciation</button><button class="btn alt" data-act="notice" data-type="warning" data-t="${esc(t.name)}">⚠️ Warning</button></div>
   <div class="card"><h2 style="margin-top:0">Contact</h2><p class="small mut">Mobile ${esc(t.mobile || "not in tracker")} · messages in ${esc(t.lang)}</p>
-  <label class="f" for="em">Teacher email (saved in Nabd)</label><div class="row"><input id="em" type="email" class="grow" value="${esc(st.emails[key] || "")}" placeholder="name@school.edu.sa"><button class="btn alt" data-act="saveemail" data-k="${esc(key)}">Save</button></div>${st.msg.email ? `<div class="status ok">${esc(st.msg.email)}</div>` : ""}</div>
+  <label class="f" for="em">Teacher email</label><div class="row"><input id="em" type="email" class="grow" list="em-list" value="${esc(st.emails[key] || "")}" placeholder="Choose from the school's list" autocomplete="off"><button class="btn alt" data-act="saveemail" data-k="${esc(key)}">Save</button></div><datalist id="em-list">${(d.emailList || []).map(x => `<option value="${esc(x)}">`).join("")}</datalist>${st.msg.email ? `<div class="status ok">${esc(st.msg.email)}</div>` : ""}</div>
   <div class="card"><h2 style="margin-top:0">Visit history</h2>${logs.length ? logs.map(v => `<div class="item"><div><b>${esc(v.type)}</b> <span class="small mut">${esc(v.tool)}</span><div class="small mut">${esc(v.area || v.action || "")}</div></div><div style="text-align:right"><span class="tag">${esc(v.date)}</span><div class="small">${esc(v.score5 ? v.score5 + "/5" : v.score || "")}</div></div></div>`).join("") : `<p class="mut">No visits or walkthroughs recorded yet.</p>`}</div>`;
 }
 function renderPick(d, kind) {
@@ -211,7 +215,8 @@ function autoSession(V) {
   let pick = list.length === 1 ? list[0] : null;
   if (V.date === iso(new Date())) {
     const now = new Date(); const mins = now.getHours() * 60 + now.getMinutes();
-    const m = x => { const t = (x.time.match(/(\d+):(\d+)\s*-\s*(\d+):(\d+)/) || []); return t.length ? [+t[1] * 60 + +t[2], +t[3] * 60 + +t[4]] : null; };
+    const hm = (h, mi) => (h < 6 ? h + 12 : h) * 60 + mi; /* 1:00 = 1 pm */
+    const m = x => { const t = (x.time.match(/(\d+):(\d+)\s*-\s*(\d+):(\d+)/) || []); return t.length ? [hm(+t[1], +t[2]), hm(+t[3], +t[4])] : null; };
     pick = list.find(x => { const r = m(x); return r && mins >= r[0] - 5 && mins <= r[1]; }) || pick;
   }
   if (pick) useSession(V, pick);
@@ -223,20 +228,35 @@ function sessionPicker(V) {
   if (!list.length) return `<div class="status">No lessons for this teacher on ${esc(WDL[wd] || "")} in the timetable.</div>`;
   return `<label class="f">Lessons on ${esc(WDL[wd])} \u2014 tap the one you're visiting</label><div class="chips">${list.map((x, i) => `<button class="chip" data-act="sess" data-i="${i}" aria-pressed="${V.session === x.day + x.period}">P${esc(x.period)} \u00b7 ${esc(x.time.replace(/\s/g, ""))} \u00b7 ${esc(x.cls)} \u00b7 ${esc(x.subject)}</button>`).join("")}</div>`;
 }
+/* Identity subjects (Arabic, Islamic Studies, Qur'an, Social Studies in Arabic / H&G) use the Arabic form; all other subjects the English form. */
+const IDENTITY = /arab|islam|qur|quran|tahfe?e?z|noor|social studies \(arabic\)|h\s*&\s*g|history\s*(&|and)\s*geo|عرب|إسلام|اسلام|قرآن|القرآن|تحفيظ|توحيد|فقه|حديث|تفسير|اجتماع|تاريخ|جغراف|نور البيان/i;
+const GENERIC = /qudrat|gat|activity|tamkeen|egat|نشاط/i;
+function isIdentity(V) {
+  const t = teacherOf(V); const s = V.subject || "";
+  if (s && !GENERIC.test(s)) return IDENTITY.test(s) && !/english/i.test(s);
+  if (s && GENERIC.test(s)) return /arab/i.test(t.lang || "");
+  return IDENTITY.test(t.subject || "") && !/^(english|french|science|math)/i.test(t.subject || "") ;
+}
+function autoTool(V) {
+  if (V.toolManual || V.toolId === "walk") return;
+  const id = isIdentity(V);
+  V.toolId = V.mode === "online" ? (id ? "online_ar" : "online") : (id ? "ip_ar" : "ip_en");
+}
 function newVisit(name) {
   const d = st.data[st.school]; const t = d.teachers.find(x => x.name === name);
-  st.V = { id: "v" + Date.now(), school: st.school, teacher: name, mode: "online", toolId: /arab|عرب/i.test((t && t.subject) || "") ? "online_ar" : "online", week: d.current, date: iso(new Date()), period: "", grade: (t.classes || "").split(",")[0].trim(), topic: "", extra: {},
+  st.V = { id: "v" + Date.now(), school: st.school, teacher: name, mode: "inperson", toolId: "ip_en", week: d.current, date: iso(new Date()), period: "", grade: (t.classes || "").split(",")[0].trim(), topic: "", extra: {},
     data: { ratings: {}, ev: {}, notes: {}, focus: [], pre: {}, voice: [], voiceText: "", debrief: {} }, followUp: iso(new Date(Date.now() + 14 * 864e5)), plan: null, tracker: { s: "", a: "", p: "" }, step: 0, done: {} };
-  autoSession(st.V); st.pdf = null; st.pdfErr = 0; st.msg = {}; st.view = "visit"; save(); render();
+  autoSession(st.V); autoTool(st.V); st.pdf = null; st.pdfErr = 0; st.msg = {}; st.view = "visit"; save(); render();
 }
 function tool(V) { return TOOLS[V.toolId]; }
 function summary(V) {
   const T = V.toolId === "walk" ? WALK_TOOL : tool(V); const r = V.data.ratings;
   if (T.kind === "rubric") {
     const vals = T.items.map(i => r[i.n]).filter(x => x > 0); const pts = vals.reduce((a, b) => a + b, 0); const mean = vals.length ? pts / vals.length : null;
-    const s5 = mean == null ? null : Math.max(1, Math.min(5, Math.round(1 + (mean - 1) * 4 / 3)));
+    const s5 = mean == null ? null : Math.max(1, Math.min(5, Math.round(1 + (mean - 1) * 4 / 3))); const N = T.items.length;
+    const lvl = mean == null || !T.levels ? "" : T.levels[Math.max(0, Math.min(3, Math.round(mean) - 1))];
     return { s5, mean, text: mean == null ? "" : `${pts}/${vals.length * 4} (mean ${mean.toFixed(2)}/4)`,
-      cells: T.rtl ? [["مؤشرات مقدّرة", `${vals.length}/12`], ["مجموع الدرجات", `${pts}/${vals.length * 4}`], ["المتوسط", mean == null ? "–" : mean.toFixed(2) + "/4"], ["درجة المتتبع", s5 == null ? "–" : s5 + "/5"]] : [["Rated indicators", `${vals.length}/12`], ["Points", `${pts}/${vals.length * 4}`], ["Mean", mean == null ? "–" : mean.toFixed(2) + "/4"], ["Tracker score", s5 == null ? "–" : s5 + "/5"]] };
+      cells: T.rtl ? [["مؤشرات مقدّرة", `${vals.length}/${N}`], ["المتوسط", mean == null ? "–" : mean.toFixed(2) + "/4"], T.levels ? ["المستوى العام", lvl || "–"] : ["مجموع الدرجات", `${pts}/${vals.length * 4}`], ["درجة المتتبع", s5 == null ? "–" : s5 + "/5"]] : [["Rated indicators", `${vals.length}/${N}`], ["Mean", mean == null ? "–" : mean.toFixed(2) + "/4"], T.levels ? ["Overall level", lvl || "–"] : ["Points", `${pts}/${vals.length * 4}`], ["Tracker score", s5 == null ? "–" : s5 + "/5"]] };
   }
   const keys = T.groups.flatMap(g => g.items.map(i => i.k)); const vs = keys.map(k => r[k]).filter(x => x > 0);
   if (V.toolId === "walk") { const yes = vs.filter(x => x === 3).length + vs.filter(x => x === 2).length * .5; return { s5: null, text: vs.length ? `${Math.round(yes / vs.length * 100)}% of look-fors seen` : "", cells: [["Look-fors checked", `${vs.length}/${keys.length}`], ["Seen", vs.length ? Math.round(yes / vs.length * 100) + "%" : "–"], ["Duration", (V.extra.minutes || "–") + " min"]] }; }
@@ -262,27 +282,31 @@ function renderVisit() {
   if (V.step === 0) {
     body = `<div class="card"><h2 style="margin-top:0">Learning mode</h2>
     <div class="toggle"><button data-act="mode" data-v="online" aria-pressed="${V.mode === "online"}"><b>Online learning</b><span class="small mut">MSC Remote Observation · 12 indicators, 1–4</span></button>
-    <button data-act="mode" data-v="inperson" aria-pressed="${V.mode === "inperson"}"><b>In-person learning</b><span class="small mut">Deep Learning Classroom Visit · N/O E C S</span></button></div>
+    <button data-act="mode" data-v="inperson" aria-pressed="${V.mode === "inperson"}"><b>In-person learning</b><span class="small mut">MSC Classroom Observation · 13 indicators, 4–1</span></button></div>
     ${V.mode === "online" ? `<label class="f">Visit form</label><div class="chips"><button class="chip" data-act="tool" data-v="online" aria-pressed="${V.toolId === "online"}">English</button><button class="chip" data-act="tool" data-v="online_ar" aria-pressed="${V.toolId === "online_ar"}">العربية</button></div>` : ""}
-    ${V.mode === "inperson" ? `<label class="f">Visit form</label><div class="chips"><button class="chip" data-act="tool" data-v="dl_general" aria-pressed="${V.toolId === "dl_general"}">All subjects (English)</button><button class="chip" data-act="tool" data-v="dl_arabic" aria-pressed="${V.toolId === "dl_arabic"}">اللغة العربية</button></div>` : ""}</div>
-    <div class="card"><h2 style="margin-top:0">Lesson details</h2>
-    ${fld(V, "date", "Date", "date")}
+    ${V.mode === "inperson" ? `<label class="f">Visit form</label><div class="chips"><button class="chip" data-act="tool" data-v="ip_en" aria-pressed="${V.toolId === "ip_en"}">English · other subjects</button><button class="chip" data-act="tool" data-v="ip_ar" aria-pressed="${V.toolId === "ip_ar"}">العربية · مواد الهوية</button></div><p class="small mut">Chosen automatically from the lesson: Arabic, Islamic Studies, Qur'an and Social Studies (H&amp;G) use the Arabic form.</p>` : ""}</div>
+    <div class="card"><h2 style="margin-top:0">Lesson</h2>
     ${sessionPicker(V)}
+    <details${V.session ? "" : " open"}><summary class="small">Date, week, class and topic${V.session ? ` · ${esc(V.grade || "")} ${esc(V.subject || "")} · ${esc(V.week.slice(0, 3))}` : ""}</summary>
+    ${fld(V, "date", "Date", "date")}
     <label class="f" for="f-week">Tracker week</label><select id="f-week" data-bind="week">${d.weeks.map(w => `<option${w.code === V.week ? " selected" : ""}>${esc(w.code)}</option>`).join("")}</select>
     <div class="sel" style="grid-template-columns:1fr 1fr">${fld(V, "period", "Period / time", "text", "Period 3")}${fld(V, "grade", "Grade / class", "text", (t.classes || "").split(",")[0])}</div>
     ${fld(V, "subject", "Subject", "text", t.subject || "")}
-    ${fld(V, "topic", "Lesson topic", "text")}
-    ${T.extraFields ? `<div class="sel" style="grid-template-columns:1fr 1fr">${T.extraFields.filter(([k]) => k !== "duration").map(([k, l]) => fld(V, "extra." + k, l)).join("")}</div>` : ""}
-    <p class="small mut">The observation time is measured automatically: it starts when you tap Next and stops when you move to the debrief.</p></div>`;
+    ${fld(V, "topic", "Lesson topic (optional)", "text")}
+    ${T.extraFields ? `<div class="sel" style="grid-template-columns:1fr 1fr">${T.extraFields.filter(([k]) => k !== "duration").map(([k, l]) => fld(V, "extra." + k, l)).join("")}</div>` : ""}</details>
+    <p class="small mut">The observation time is measured automatically from Next until the summary.</p></div>`;
   } else if (V.step === 1) {
     body = `<div class="status" id="timer">\u23f1 Observing for ${mins(V.startedAt)} min \u00b7 started ${new Date(V.startedAt || Date.now()).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</div>`;
     if (T.kind === "rubric") {
-      body += `<div class="card${T.rtl ? " rtl" : ""}"><p class="small mut" style="margin-top:0">${T.rtl ? "ضع تقديرًا واحدًا لكل مؤشر؛ غ.م = لم تتح فرصة ملاحظة ولا يدخل في الحساب. قيّم السلوك المشاهد فقط." : "Rate observed practice only. N/O = no fair opportunity (not scored). Tap a level to see its descriptor."}</p>
-      ${T.items.map(it => { const r = V.data.ratings[it.n]; const ev = V.data.ev[it.n] || [];
-        return `<div class="ind"><h3>${it.n}. ${esc(it.title)}</h3><div class="small mut">${esc(it.domain)} · ${esc(it.look)}</div>
-        ${scaleBtns(T, it.n, r)}${r > 0 ? `<div class="lv">${T.rtl ? "المستوى" : "Level"} ${r}: ${esc(it.r[r - 1])}</div>` : ""}
-        <div class="chips" style="margin-top:6px">${it.ev.map(e => `<button class="chip" data-act="ev" data-k="${it.n}" data-v="${esc(e)}" aria-pressed="${ev.includes(e)}">${esc(e)}</button>`).join("")}</div>
-        <textarea data-bind="data.notes.${it.n}" placeholder="${T.rtl ? "توثيق: الدقيقة __؛ فعل المعلم __؛ استجابة الطالب __" : "Evidence note: minute, teacher action, learner response"}" style="margin-top:6px;min-height:56px">${esc(V.data.notes[it.n] || "")}</textarea></div>`; }).join("")}</div>`;
+      const nRated = T.items.filter(it => V.data.ratings[it.n] != null).length;
+      body += `<div class="card${T.rtl ? " rtl" : ""}"><p class="small mut" style="margin-top:0">${T.levels ? (T.rtl ? "اختر تقديرًا واحدًا لكل مؤشر: ٤ فاعلية عالية · ٣ فعال · ٢ في طور التطور · ١ أولوية للتحسين · ش.غ شواهد غير كافية (لا تُحتسب). الشواهد بلمسة؛ الملاحظة المكتوبة اختيارية." : "One rating per indicator: 4 Highly Effective · 3 Effective · 2 Developing · 1 Priority for Improvement · N/O insufficient evidence (not scored). Evidence is one tap; a written note is optional.") : (T.rtl ? "ضع تقديرًا واحدًا لكل مؤشر؛ غ.م = لم تتح فرصة ملاحظة ولا يدخل في الحساب." : "Rate observed practice only. N/O = no fair opportunity (not scored).")}</p>
+      <p class="small"><b>${nRated}/${T.items.length}</b> ${T.rtl ? "مؤشرًا مقدّرًا" : "rated"}</p>
+      ${T.items.map((it, i) => { const r = V.data.ratings[it.n]; const ev = V.data.ev[it.n] || []; const note = V.data.notes[it.n] || "";
+        const dom = i === 0 || T.items[i - 1].domain !== it.domain ? `<h2 style="margin:14px 0 4px">${esc(it.domain)}</h2>` : "";
+        return `${dom}<div class="ind"><h3>${esc(it.n)} ${esc(it.title)}</h3><div class="small mut">${esc(it.look)}</div>
+        ${scaleBtns(T, it.n, r)}${r > 0 ? `<div class="lv">${r}${T.levels ? " – " + esc(T.levels[r - 1]) : ""}: ${esc(it.r[r - 1])}</div>` : ""}
+        <div class="chips" style="margin-top:6px">${it.ev.map(e => `<button class="chip" data-act="ev" data-k="${esc(it.n)}" data-v="${esc(e)}" aria-pressed="${ev.includes(e)}">${esc(e)}</button>`).join("")}<button class="chip" data-act="note" data-k="${esc(it.n)}" aria-pressed="${!!(note || (st.noteOpen || {})[it.n])}">${T.rtl ? "＋ ملاحظة" : "＋ Note"}</button></div>
+        ${note || (st.noteOpen || {})[it.n] ? `<textarea data-bind="data.notes.${esc(it.n)}" placeholder="${T.rtl ? "الدقيقة، إجراء المعلم، استجابة الطالب" : "Minute, teacher action, student response"}" style="margin-top:6px;min-height:48px">${esc(note)}</textarea>` : ""}</div>`; }).join("")}</div>`;
     } else {
       const rt = T.rtl ? ' class="rtl"' : "";
       body += `<div${rt}><div class="card"><h2 style="margin-top:0">${T.rtl ? "محور الزيارة" : "Visit focus"}</h2><div class="chips">${T.focus.map(f => `<button class="chip" data-act="focus" data-v="${esc(f)}" aria-pressed="${V.data.focus.includes(f)}">${esc(f)}</button>`).join("")}</div></div>
@@ -293,40 +317,54 @@ function renderVisit() {
   } else if (V.step === 2) {
     const sm = summary(V); const p = V.plan;
     const opts = (list, cur) => `<option value="">— keep tracker value —</option>` + list.map(o => `<option${o === cur ? " selected" : ""}>${esc(o)}</option>`).join("");
+    const db = V.data.debrief || {};
     body = `<div class="card"><h2 style="margin-top:0">Summary</h2><div class="kpis">${sm.cells.map(([l, v]) => `<div class="kpi"><b>${esc(v)}</b><span>${esc(l)}</span></div>`).join("")}</div><p class="small mut">Tracker score goes to Classroom Observation (1–5) in the Weekly Evaluation for ${esc(V.week.slice(0, 3))}.</p></div>
-    <div class="card${T.rtl ? " rtl" : ""}"><h2 style="margin-top:0">${T.kind === "dl" ? (T.rtl ? "الحوار المهني بعد الزيارة" : "Post-visit conversation") : (T.rtl ? "ملحق المداولة الإشرافية وخطة التحسين" : "Debrief")}</h2>${T.debrief.map(([k, l]) => fld(V, "data.debrief." + k, l, "area")).join("")}<div class="sel" style="grid-template-columns:1fr 1fr">${fld(V, "extra.duration", "Observation duration (measured)")}${fld(V, "followUp", "Follow-up date", "date")}</div></div>
-    <div class="card"><h2 style="margin-top:0">Development plan</h2>
-    <p class="small mut">Nabd drafts a plan from the lowest-rated indicator and your tracker's own lists, and writes the email in the teacher's language. Edit anything before sending.</p>
-    <button class="btn green" data-act="plan">${p ? "Redraft the plan" : "Recommend a development plan"}</button>${st.msg.plan ? `<div class="status ${st.msg.planErr ? "err" : ""}">${esc(st.msg.plan)}</div>` : ""}
-    ${p ? `${fld(V, "plan.goal", "Development goal", "area")}
-      ${(p.actions || []).map((a, i) => `<details open><summary>Action ${i + 1}</summary>${fld(V, `plan.actions.${i}.action`, "Action", "area")}<div class="sel" style="grid-template-columns:1fr 1fr">${fld(V, `plan.actions.${i}.timeline`, "Timeline")}${fld(V, `plan.actions.${i}.support`, "Support / owner")}</div>${fld(V, `plan.actions.${i}.evidence`, "Evidence of progress")}</details>`).join("")}
-      ${fld(V, "plan.emailSubject", "Email subject")}${fld(V, "plan.emailBody", "Email message (" + (t.lang || "Arabic") + ")", "area")}${fld(V, "plan.whatsapp", "WhatsApp message", "area")}` : ""}
-    <h2>Tracker entries</h2><p class="small mut">Written to Strengths, Areas to Improve and Action Plan in the Weekly Evaluation.</p>
-    <label class="f" for="ts">Strength</label><select id="ts" data-bind="tracker.s">${opts(d.opts.s, V.tracker.s)}</select>
-    <label class="f" for="ta">Area to improve</label><select id="ta" data-bind="tracker.a">${opts(d.opts.a, V.tracker.a)}</select>
-    <label class="f" for="tp">Action plan</label><select id="tp" data-bind="tracker.p">${opts(d.opts.p, V.tracker.p)}</select></div>`;
+    <div class="card${T.rtl ? " rtl" : ""}"><h2 style="margin-top:0">${T.rtl ? "ملخص جاهز" : "Ready-made feedback"}</h2>
+    <p class="small mut">${T.rtl ? "كتبه نبض من تقديراتك والشواهد التي اخترتها. لا حاجة للكتابة؛ عدّل فقط إن أردت." : "Written by Nabd from your ratings and evidence taps. Nothing to type; edit only if you want."}</p>
+    ${T.debrief.map(([k, l]) => `<p style="margin:6px 0"><b>${esc(l)}:</b> ${esc(db[k] || "—")}</p>`).join("")}
+    <p class="small">${T.rtl ? "المتابعة" : "Follow-up"}: <b>${esc(nice(V.followUp))}</b> · ${esc(V.extra.duration || "")}</p>
+    <details><summary class="small">${T.rtl ? "تعديل النصوص" : "Edit the texts"}</summary>${T.debrief.map(([k, l]) => fld(V, "data.debrief." + k, l, "area")).join("")}<div class="sel" style="grid-template-columns:1fr 1fr">${fld(V, "extra.duration", "Observation duration (measured)")}${fld(V, "followUp", "Follow-up date", "date")}</div></details></div>
+    <div class="card"><h2 style="margin-top:0">Development plan & tracker</h2>
+    ${st.msg.plan ? `<div class="status ${st.msg.planErr ? "err" : ""}">${esc(st.msg.plan)}</div>` : ""}
+    ${p ? `<p style="margin:6px 0"><b>Goal:</b> ${esc(p.goal)}</p><ol class="small" style="margin:4px 0 8px;padding-inline-start:20px">${(p.actions || []).map(a => `<li>${esc(a.action)} <span class="mut">(${esc(a.timeline)})</span></li>`).join("")}</ol>
+      <p class="small mut">Tracker: ${esc([V.tracker.s, V.tracker.a, V.tracker.p].filter(Boolean).join(" · ") || "no change")}</p>
+      <details><summary class="small">Edit plan, email and tracker entries</summary>${fld(V, "plan.goal", "Development goal", "area")}
+      ${(p.actions || []).map((a, i) => `<details><summary>Action ${i + 1}</summary>${fld(V, `plan.actions.${i}.action`, "Action", "area")}<div class="sel" style="grid-template-columns:1fr 1fr">${fld(V, `plan.actions.${i}.timeline`, "Timeline")}${fld(V, `plan.actions.${i}.support`, "Support / owner")}</div>${fld(V, `plan.actions.${i}.evidence`, "Evidence of progress")}</details>`).join("")}
+      ${fld(V, "plan.emailSubject", "Email subject")}${fld(V, "plan.emailBody", "Email message (" + (t.lang || "Arabic") + ")", "area")}${fld(V, "plan.whatsapp", "WhatsApp message", "area")}
+      <label class="f" for="ts">Strength</label><select id="ts" data-bind="tracker.s">${opts(d.opts.s, V.tracker.s)}</select>
+      <label class="f" for="ta">Area to improve</label><select id="ta" data-bind="tracker.a">${opts(d.opts.a, V.tracker.a)}</select>
+      <label class="f" for="tp">Action plan</label><select id="tp" data-bind="tracker.p">${opts(d.opts.p, V.tracker.p)}</select>
+      <button class="btn alt" data-act="plan">Redraft from the ratings</button></details>` : `<button class="btn green" data-act="plan">Draft the development plan</button>`}</div>`;
   } else {
     body = finishPanel(V, t, "visit");
   }
   const nav = `<div class="btns">${V.step > 0 ? `<button class="btn alt" data-act="vstep" data-v="-1">Back</button>` : ""}${V.step < 3 ? `<button class="btn" data-act="vstep" data-v="1">${V.step === 2 ? "Review & send" : "Next"}</button>` : ""}</div>`;
   view.innerHTML = head + body + nav;
 }
+function emailField(V, t, id) {
+  const key = V.school + "|" + V.teacher; const em = st.emails[key] || t.email || ""; const list = (st.data[V.school] || {}).emailList || [];
+  return `<label class="f" for="${id}">Teacher email</label><input id="${id}" type="email" list="${id}-list" data-act="semail" data-k="${esc(key)}" value="${esc(em)}" placeholder="Tap to choose from the school's list" autocomplete="off">
+  <datalist id="${id}-list">${list.map(x => `<option value="${esc(x)}">`).join("")}</datalist>${em ? "" : `<p class="small mut">Not matched yet: pick this teacher's address once and Nabd remembers it.</p>`}`;
+}
 function finishPanel(V, t, kind) {
-  const key = V.school + "|" + V.teacher; const em = st.emails[key] || "";
-  const m = st.msg;
+  const m = st.msg; const T = V.toolId === "walk" ? WALK_TOOL : tool(V);
   const line = (k) => m[k] ? `<div class="status ${m[k + "Err"] ? "err" : "ok"}">${esc(m[k])}</div>` : "";
+  const db = V.data.debrief || {}; const ar = /arab/i.test(t.lang || "");
   return `<div class="card"><h2 style="margin-top:0">Report</h2>
     ${!st.pdf && !st.building && !st.pdfErr ? (setTimeout(() => buildPdf(V), 0), "") : ""}${st.pdf ? `<div class="pages">${st.pdf.previews.map((u, i) => `<img src="${u}" alt="Report page ${i + 1}" data-act="savepdf">`).join("")}</div><p class="small mut">Tap a page to open the full PDF. ${st.pdf.pages} page${st.pdf.pages > 1 ? "s" : ""} · ${(st.pdf.blob.size / 1024).toFixed(0)} KB PDF with both logos, your name, position and signature.</p>` : `<p class="mut">Building the PDF…</p>`}</div>
-  <div class="card"><h2 style="margin-top:0">1 · Update the teacher tracker</h2>
-    <p class="small mut">${kind === "visit" ? "Classroom Observation score, Class Visits +1, Strength / Area / Action, matching checklist items, and a row in the Visit Log." : "Walkthroughs +1, the checked look-fors in the Weekly Checklist, and a row in the Visit Log."} Week ${esc(V.week)}.</p>
-    <button class="btn" data-act="tracker"${V.done.tracker ? " disabled" : ""}>${V.done.tracker ? "Tracker updated ✓" : "Update tracker & save"}</button>${line("tracker")}</div>
-  <div class="card"><h2 style="margin-top:0">2 · Send to the teacher</h2>
-    <label class="f" for="sem">Teacher email</label><input id="sem" type="email" data-act="semail" data-k="${esc(key)}" value="${esc(em)}" placeholder="name@school.edu.sa">
-    <div class="btns"><button class="btn" data-act="email"${st.pdf ? "" : " disabled"}>${V.done.email ? "Email sent ✓" : "Email PDF" + (kind === "visit" ? " + plan" : "")}</button>
+  ${kind === "walk" ? `<div class="card"><h2 style="margin-top:0">Feedback</h2><p style="margin:4px 0"${dir(db.praise)}><b>${ar ? "نقاط القوة" : "Strengths"}:</b> ${esc(db.praise || "")}</p><p style="margin:4px 0"${dir(db.next)}><b>${ar ? "الخطوة التالية" : "Next step"}:</b> ${esc(db.next || "")}</p>
+    <details><summary class="small">Edit feedback or email</summary>${fld(V, "data.debrief.praise", ar ? "نقاط القوة" : "Strengths", "area")}${fld(V, "data.debrief.next", ar ? "الخطوة التالية" : "Next step", "area")}<button class="btn alt" data-act="wtexts">Rewrite the email from this feedback</button>${fld(V, "plan.emailSubject", "Email subject")}${fld(V, "plan.emailBody", "Email message", "area")}</details></div>` : ""}
+  <div class="card"><h2 style="margin-top:0">Save & send</h2>
+    ${emailField(V, t, "sem")}
+    <div class="btns"><button class="btn green" data-act="allsend"${st.pdf && !(V.done.tracker && V.done.email) ? "" : " disabled"}>${V.done.tracker && V.done.email ? "Saved & emailed ✓" : "Update tracker + email PDF"}</button></div>
+    <p class="small mut">One tap: ${kind === "visit" ? "Classroom Observation score, Class Visits +1, strength / area / action and checklist items" : "Walkthroughs +1 and the checked look-fors"} for ${esc(V.week.slice(0, 3))}, a Visit Log row, then the official email with the PDF.</p>
+    ${line("tracker")}${line("email")}
+    <div class="btns"><button class="btn alt" data-act="tracker"${V.done.tracker ? " disabled" : ""}>${V.done.tracker ? "Tracker ✓" : "Tracker only"}</button>
+    <button class="btn alt" data-act="email"${st.pdf ? "" : " disabled"}>${V.done.email ? "Email sent ✓" : "Email only"}</button>
     <button class="btn wa" data-act="wa"${st.pdf ? "" : " disabled"}>WhatsApp</button>
-    <button class="btn alt" data-act="savepdf"${st.pdf ? "" : " disabled"}>Save PDF</button></div>${line("email")}${line("wa")}
-    ${m.waLink ? `<p class="small">PDF saved to your device. <a href="${esc(m.waLink)}" target="_blank" rel="noopener">Open WhatsApp chat with ${esc(t.name)}</a> and attach the PDF.</p>` : ""}
-    <p class="small mut">On Android, WhatsApp opens with the PDF attached. If your phone can't share files, Nabd saves the PDF and opens the chat with the message ready.</p></div>
+    <button class="btn alt" data-act="savepdf"${st.pdf ? "" : " disabled"}>Save PDF</button></div>${line("wa")}
+    ${m.waLink ? `<p class="small">PDF saved to your device. <a href="${esc(m.waLink)}" target="_blank" rel="noopener">Open WhatsApp chat with ${esc(t.name)}</a> and attach the PDF.</p>` : ""}</div>
+  <div class="row" style="gap:8px;margin:6px 0 12px"><button class="chip" data-act="notice" data-type="thanks" data-t="${esc(V.teacher)}">🌟 Send appreciation</button><button class="chip" data-act="notice" data-type="warning" data-t="${esc(V.teacher)}">⚠️ Send warning</button></div>
   <div class="btns"><button class="btn green" data-act="vdone">Done</button></div>`;
 }
 
@@ -337,15 +375,108 @@ function newWalk(name) {
     data: { ratings: {}, notes: {}, focus: [], pre: {}, voice: [], debrief: {} }, followUp: "", step: 0, done: {} };
   autoSession(st.W); st.pdf = null; st.pdfErr = 0; st.msg = {}; st.view = "walk"; save(); render();
 }
+const WALK_TXT = {
+  G: { en: ["the learning objective was clearly shared with students", "share the learning objective and success criteria at the start of the lesson and check them at the end"],
+       ar: ["عرض هدف التعلم بوضوح للطلاب", "عرض هدف التعلم ومعايير النجاح في بداية الحصة والعودة إليها في ختامها"] },
+  H: { en: ["resources were well prepared and ready to use", "prepare all resources and materials before the lesson starts"],
+       ar: ["تجهيز مصادر التعلم مسبقًا وجاهزيتها للاستخدام", "تجهيز جميع المصادر والوسائل قبل بدء الحصة"] },
+  I: { en: ["students were actively engaged in learning", "plan an active-learning task in which every student takes part"],
+       ar: ["انخراط الطلاب بفاعلية في التعلم النشط", "تخطيط مهمة تعلم نشط يشارك فيها جميع الطلاب"] },
+  J: { en: ["support and challenge were matched to students' needs", "provide a scaffold for students who need support and an extension task for advanced students"],
+       ar: ["مراعاة الفروق الفردية في الدعم والتحدي", "تقديم دعم متدرج للطلاب المحتاجين ومهمة إثرائية للمتقدمين"] },
+  L: { en: ["understanding was checked across the class", "check the understanding of the whole class during the lesson, not only volunteers"],
+       ar: ["التحقق من فهم الطلاب على مستوى الصف", "التحقق من فهم جميع الطلاب أثناء الحصة وعدم الاكتفاء بالمتطوعين"] },
+  M: { en: ["the lesson started and ended on time", "start and end the lesson on time to protect learning time"],
+       ar: ["بدء الحصة وإنهاؤها في الوقت المحدد", "الالتزام ببدء الحصة وإنهائها في الوقت المحدد حفاظًا على وقت التعلم"] },
+  N: { en: ["the classroom climate was positive and respectful", "build a more positive climate in which every student feels safe to take part"],
+       ar: ["إيجابية المناخ الصفي والاحترام المتبادل", "تعزيز مناخ صفي إيجابي يشعر فيه كل طالب بالأمان للمشاركة"] },
+  O: { en: ["student behaviour was well managed", "apply clear classroom routines and consistent behaviour expectations"],
+       ar: ["إدارة سلوك الطلاب بفاعلية", "تطبيق إجراءات صفية واضحة وتوقعات سلوكية ثابتة"] },
+  U: { en: ["the teacher was punctual and present for the lesson", "be present in class on time for every period"],
+       ar: ["الانضباط والحضور في الموعد", "الحضور إلى الحصة في موعدها في جميع الحصص"] }
+};
+const joinList = (a, ar) => a.length < 2 ? (a[0] || "") : a.slice(0, -1).join(ar ? "، " : ", ") + (ar ? " و" : " and ") + a[a.length - 1];
+function walkTexts(W, force) {
+  const t = teacherOf(W); const ar = /arab/i.test(t.lang || ""); const r = W.data.ratings; const db = W.data.debrief = W.data.debrief || {};
+  const yes = TOOLS.walk.filter(([c]) => r[c] === 3 && c !== "U" && c !== "H").map(([c]) => WALK_TXT[c][ar ? "ar" : "en"][0]).slice(0, 3);
+  const part = TOOLS.walk.filter(([c]) => r[c] === 2 || r[c] === 1).sort((a, b) => r[a[0]] - r[b[0]]).map(([c]) => WALK_TXT[c][ar ? "ar" : "en"][1]);
+  if (force || !db.praise) db.praise = yes.length ? (ar ? "لوحظ " : "") + joinList(yes, ar) + "." : (ar ? "التزام المعلم بالحضور وأداء الحصة." : "commitment to teaching the lesson as planned.");
+  if (force || !db.next) db.next = part.length ? part[0] + "." : (ar ? "الاستمرار في هذا المستوى ومشاركة الممارسات المتميزة مع الزملاء." : "keep up this standard and share your practice with colleagues.");
+  const cls = [W.grade, W.subject].filter(Boolean).join(" · ");
+  if (ar) {
+    W.plan = { emailSubject: `تقرير الجولة الصفية – ${t.name} – ${W.date}`,
+      emailBody: `الأستاذ الفاضل/ ${t.name}،\nالسلام عليكم ورحمة الله وبركاته،\nشكرًا لكم على حسن الاستقبال خلال الجولة الصفية التي قمت بها في حصتكم${cls ? " (" + cls + ")" : ""} بتاريخ ${W.date}، ونرفق لكم تقرير الجولة الرسمي.\nنقاط القوة الملحوظة: ${db.praise.replace(/^لوحظ /, "")}\nالخطوة التطويرية المقترحة: ${db.next}\nسنتابع هذه النقطة في الزيارة القادمة، ويسعدنا تقديم أي دعم تحتاجونه.\nمع خالص التحية والتقدير،\n${OBS.ar}`,
+      whatsapp: `الأستاذ الفاضل/ ${t.name}، مرفق تقرير الجولة الصفية بتاريخ ${W.date}. نقاط القوة: ${db.praise.replace(/^لوحظ /, "")} الخطوة التطويرية: ${db.next} مع التحية، ${OBS.ar}` };
+  } else {
+    const p = db.praise.charAt(0).toUpperCase() + db.praise.slice(1), n = db.next.charAt(0).toUpperCase() + db.next.slice(1);
+    W.plan = { emailSubject: `Learning walkthrough report – ${t.en || t.name} – ${nice(W.date)}`,
+      emailBody: `Dear Mr. ${t.en || t.name},\nI hope this message finds you well.\nThank you for welcoming me to your class${cls ? " (" + cls + ")" : ""} during the learning walkthrough on ${nice(W.date)}. Please find attached the official walkthrough report.\nStrengths observed: ${p}\nNext step for your development: ${n}\nI will follow up on this point during my next visit. Please do not hesitate to contact me if you need any support.\nBest regards,\n${OBS.name}\n${OBS.role}`,
+      whatsapp: `Dear Mr. ${t.en || t.name}, please find attached the learning walkthrough report from ${nice(W.date)}. Strengths: ${p} Next step: ${n} Best regards, ${OBS.name}, ${OBS.role}` };
+  }
+}
 function renderWalk() {
   const W = st.W; const d = st.data[W.school]; const t = teacherOf(W);
   const head = `<div class="row" style="justify-content:space-between"><button class="chip" data-act="wcancel">✕ Close</button><span class="small mut">Walkthrough</span></div><h1${dir(t.name)}>${esc(t.name)}</h1><p class="mut small">${esc(t.subject || "")} · ${esc(SCHOOLS[W.school].short)}</p>`;
   if (W.step === 1) { view.innerHTML = head + finishPanel(W, t, "walk"); return; }
-  view.innerHTML = head + `<div class="status" id="timer">\u23f1 In the room for ${mins(W.startedAt)} min \u00b7 started ${new Date(W.startedAt || Date.now()).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</div><div class="card"><div class="sel" style="grid-template-columns:1fr 1fr"><div><label class="f" for="wwk">Tracker week</label><select id="wwk" data-bind="week">${d.weeks.map(w => `<option${w.code === W.week ? " selected" : ""}>${esc(w.code)}</option>`).join("")}</select></div>${fld(W, "date", "Date", "date")}${fld(W, "grade", "Class", "text", (t.classes || "").split(",")[0])}${fld(W, "extra.minutes", "Minutes in room (auto if empty)", "number")}</div>${sessionPicker(W)}</div>
-  <div class="card"><h2 style="margin-top:0">Look-fors</h2><p class="small mut">Each answer is written to the matching item in this week's Weekly Checklist. Leave — for anything you didn't see.</p>
+  const n = TOOLS.walk.filter(([c]) => W.data.ratings[c] != null).length;
+  view.innerHTML = head + `<div class="status" id="timer">\u23f1 In the room for ${mins(W.startedAt)} min \u00b7 started ${new Date(W.startedAt || Date.now()).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</div>
+  <div class="card">${sessionPicker(W)}<details><summary class="small">Week, date and class${W.grade ? " · " + esc(W.grade) : ""} · ${esc(W.week.slice(0, 3))}</summary><div class="sel" style="grid-template-columns:1fr 1fr"><div><label class="f" for="wwk">Tracker week</label><select id="wwk" data-bind="week">${d.weeks.map(w => `<option${w.code === W.week ? " selected" : ""}>${esc(w.code)}</option>`).join("")}</select></div>${fld(W, "date", "Date", "date")}${fld(W, "grade", "Class", "text", (t.classes || "").split(",")[0])}${fld(W, "extra.minutes", "Minutes in room (auto if empty)", "number")}</div></details></div>
+  <div class="card"><h2 style="margin-top:0">Look-fors <span class="small mut">${n}/${TOOLS.walk.length}</span></h2><p class="small mut">Tap Yes, Partly or No. Skip anything you didn't see. Nabd writes the feedback and the email for you.</p>
+  <div class="row" style="margin-bottom:6px"><button class="chip" data-act="wallyes">Mark the rest Yes</button></div>
   ${WALK_TOOL.groups[0].items.map(it => `<div class="ind"><h3>${esc(it.title)}</h3>${scaleBtns(WALK_TOOL, it.k, W.data.ratings[it.k])}</div>`).join("")}</div>
-  <div class="card">${fld(W, "data.debrief.praise", "What went well", "area")}${fld(W, "data.debrief.next", "One next step", "area")}</div>
   <div class="btns"><button class="btn" data-act="wnext">Review & send</button></div>`;
+}
+
+/* ---------- appreciation & warning ---------- */
+const NOTICE = {
+  thanks: { en: ["Outstanding class visit", "Excellent lesson planning", "Weekly plans always on time", "Active use of Classera", "Strong student results", "Initiative and extra effort", "Excellent cooperation with colleagues", "Commitment and punctuality"],
+            ar: ["زيارة صفية متميزة", "تميز في التخطيط للدروس", "تسليم الخطط الأسبوعية في موعدها", "التفاعل المتميز على منصة كلاسيرا", "نتائج متميزة للطلاب", "المبادرة وبذل جهد إضافي", "التعاون المثمر مع الزملاء", "الالتزام والانضباط في المواعيد"] },
+  warning: { en: ["Weekly plan not submitted on time", "Lesson preparation not uploaded on Classera", "Late arrival or absence from class", "Grades not entered on Classera on time", "Agreed improvement plan not followed", "Assigned duties not completed", "Classroom management concerns", "School policies not followed"],
+             ar: ["عدم تسليم الخطة الأسبوعية في موعدها", "عدم رفع تحضير الدروس على كلاسيرا", "التأخر عن الحصة أو الغياب عنها", "عدم رصد الدرجات على كلاسيرا في موعدها", "عدم الالتزام بخطة التحسين المتفق عليها", "عدم إنجاز المهام المكلف بها", "ملاحظات على إدارة الصف", "عدم الالتزام بسياسات المدرسة"] }
+};
+const THANKS_EN_PHRASE = ["your outstanding class visit", "your excellent lesson planning", "submitting your weekly plans on time", "your active use of Classera", "your students' strong results", "your initiative and extra effort", "your excellent cooperation with colleagues", "your commitment and punctuality"];
+function newNotice(name, type) {
+  const d = st.data[st.school]; const back = st.view;
+  st.N = { school: st.school, teacher: name, type, reasons: [], note: "", week: d.current, date: iso(new Date()), back, done: {}, edited: false };
+  noticeText(st.N); st.msg = {}; st.view = "notice"; render(); window.scrollTo(0, 0);
+}
+function noticeText(N) {
+  const d = st.data[N.school]; const t = (d.teachers || []).find(x => x.name === N.teacher) || { name: N.teacher }; const ar = /arab/i.test(t.lang || ""); const S = SCHOOLS[N.school];
+  const rs = N.reasons; const note = (N.note || "").trim(); const wk = (d.weekMap[N.week] || {}).short || N.week;
+  if (N.type === "thanks") {
+    N.subject = ar ? `خطاب شكر وتقدير – ${t.name}` : `Letter of appreciation – ${t.en || t.name}`;
+    N.body = ar ? `الأستاذ الفاضل/ ${t.name}،\nالسلام عليكم ورحمة الله وبركاته،\nيسرّني باسم إدارة ${S.ar} أن أتقدم إليكم بخالص الشكر والتقدير على ${rs.length ? joinList(rs, true) : "جهودكم المتميزة"}${note ? "، " + note : ""}.\nإن ما تبذلونه من جهد مخلص يسهم في الارتقاء بتعلم أبنائنا الطلاب، ونتطلع إلى مزيد من التميز والعطاء.\nمع خالص التحية والتقدير،\n${OBS.ar}`
+      : `Dear Mr. ${t.en || t.name},\nOn behalf of the administration of ${S.name}, I would like to express my sincere thanks and appreciation for ${rs.length ? joinList(rs.map(x => THANKS_EN_PHRASE[NOTICE.thanks.en.indexOf(x)] || x.toLowerCase()), false) : "your outstanding efforts"}${note ? ". " + note : ""}.\nYour dedication makes a real difference to our students' learning, and we look forward to your continued excellence.\nWith sincere thanks and appreciation,\n${OBS.name}\n${OBS.role}`;
+  } else {
+    N.subject = ar ? `تنبيه رسمي – ${t.name}` : `Official notice – ${t.en || t.name}`;
+    N.body = ar ? `الأستاذ الفاضل/ ${t.name}،\nالسلام عليكم ورحمة الله وبركاته،\nنود لفت انتباهكم إلى الملاحظات الآتية التي رُصدت خلال الأسبوع (${wk}):\n${(rs.length ? rs : ["ملاحظات على الأداء الوظيفي"]).map(x => "• " + x).join("\n")}${note ? "\n" + note : ""}\nنأمل منكم معالجة ما سبق والالتزام بالمطلوب اعتبارًا من تاريخه، علمًا بأن هذا التنبيه يُسجَّل في ملف متابعة الأداء. ويسعدنا تقديم الدعم اللازم إن احتجتم إليه.\nمع التحية،\n${OBS.ar}`
+      : `Dear Mr. ${t.en || t.name},\nI would like to draw your attention to the following points recorded during week ${wk}:\n${(rs.length ? rs : ["Concerns about professional performance"]).map(x => "• " + x).join("\n")}${note ? "\n" + note : ""}\nPlease address these points and meet the expected standard from today. This notice is recorded in your performance file. Support is available if you need it.\nRegards,\n${OBS.name}\n${OBS.role}`;
+  }
+  N.wa = N.body;
+}
+function renderNotice() {
+  const N = st.N; const d = st.data[N.school]; const t = (d.teachers || []).find(x => x.name === N.teacher) || { name: N.teacher, lang: "Arabic" }; const ar = /arab/i.test(t.lang || "");
+  const thanks = N.type === "thanks"; const list = NOTICE[N.type][ar ? "ar" : "en"]; const m = st.msg;
+  const line = k => m[k] ? `<div class="status ${m[k + "Err"] ? "err" : "ok"}">${esc(m[k])}</div>` : "";
+  view.innerHTML = `<div class="row" style="justify-content:space-between"><button class="chip" data-act="nclose">✕ Close</button><span class="small mut">${thanks ? "Appreciation" : "Warning"}</span></div>
+  <h1${dir(t.name)}>${thanks ? "🌟" : "⚠️"} ${esc(t.name)}</h1><p class="mut small">${esc(t.subject || "")} · ${esc(SCHOOLS[N.school].short)} · message in ${esc(t.lang || "Arabic")}</p>
+  <div class="card${ar ? " rtl" : ""}"><h2 style="margin-top:0">${thanks ? (ar ? "سبب الشكر" : "Reason for appreciation") : (ar ? "سبب التنبيه" : "Reason for the warning")}</h2><p class="small mut">${ar ? "اختر سببًا أو أكثر؛ تُكتب الرسالة الرسمية تلقائيًا." : "Tap one or more; the official letter is written for you."}</p>
+  <div class="chips">${list.map(x => `<button class="chip" data-act="nreason" data-v="${esc(x)}" aria-pressed="${N.reasons.includes(x)}">${esc(x)}</button>`).join("")}</div>
+  <div class="sel" style="grid-template-columns:1fr 1fr"><div><label class="f" for="nwk">Tracker week</label><select id="nwk" data-nbind="week" dir="ltr">${d.weeks.map(w => `<option${w.code === N.week ? " selected" : ""}>${esc(w.code)}</option>`).join("")}</select></div></div></div>
+  <div class="card"><h2 style="margin-top:0">Letter</h2><p class="small"><b>${esc(N.subject)}</b></p><div${ar ? ' dir="rtl"' : ""} style="white-space:pre-line;line-height:1.6">${esc(N.body)}</div>
+  <details><summary class="small">Edit the letter</summary><label class="f" for="nsub">Subject</label><input id="nsub" data-nbind="subject" value="${esc(N.subject)}"><label class="f" for="nbody">Message</label><textarea id="nbody" data-nbind="body"${ar ? ' dir="rtl"' : ""} style="min-height:220px">${esc(N.body)}</textarea>
+  <label class="f" for="nnote">Add a sentence (optional)</label><input id="nnote" data-nbind="note" value="${esc(N.note)}"${ar ? ' dir="rtl"' : ""}></details></div>
+  <div class="card"><h2 style="margin-top:0">Send</h2>${emailField({ school: N.school, teacher: N.teacher }, t, "nem")}
+  <div class="btns"><button class="btn ${thanks ? "green" : ""}" data-act="nsend"${N.done.email ? " disabled" : ""}>${N.done.email ? "Email sent ✓" : "Email" + (thanks ? "" : " + record warning")}</button><button class="btn wa" data-act="nwa">WhatsApp</button></div>
+  <p class="small mut">${thanks ? "Also written as “Thanks” in this week's Weekly Evaluation and the Visit Log." : "Also written as “Warning” in this week's Weekly Evaluation (it counts −5 for Teacher of the Month) and the Visit Log."}</p>
+  ${line("nemail")}${line("ntrack")}${m.nwaLink ? `<p class="small"><a href="${esc(m.nwaLink)}" target="_blank" rel="noopener">Open WhatsApp chat with ${esc(t.name)}</a></p>` : ""}</div>`;
+}
+async function recordNotice(N, via) {
+  if (N.done.track) return;
+  const t = ((st.data[N.school] || {}).teachers || []).find(x => x.name === N.teacher) || {};
+  const log = [N.date, N.week, N.teacher, t.subject || "", N.type === "thanks" ? "Appreciation" : "Warning", N.subject, "", "", "", "", N.reasons.join("; "), "", via, OBS.name, N.note || ""];
+  try { await api("notice", { school: N.school, week: N.week, teacher: N.teacher, type: N.type === "thanks" ? "Thanks" : "Warning", log }); N.done.track = true; st.msg.ntrack = "Recorded in the tracker (" + (N.type === "thanks" ? "Thanks" : "Warning") + ", " + N.week.slice(0, 3) + ")."; st.msg.ntrackErr = 0; }
+  catch (e) { st.msg.ntrack = /Unknown action/i.test(errText(e)) ? "Sent, but not recorded in the tracker yet: update the Apps Script to the new version (see Settings)." : "Not recorded in the tracker: " + errText(e); st.msg.ntrackErr = 1; }
 }
 
 /* ---------- report / pdf ---------- */
@@ -409,15 +540,51 @@ const THEME_OF = {
   online: { 1: "time", 2: "engagement", 3: "technology", 4: "technology", 5: "technology", 6: "objectives", 7: "strategies", 8: "differentiation", 9: "engagement", 10: "management", 11: "assessment", 12: "assessment" },
   online_ar: { 1: "time", 2: "engagement", 3: "technology", 4: "technology", 5: "technology", 6: "objectives", 7: "strategies", 8: "differentiation", 9: "engagement", 10: "management", 11: "assessment", 12: "assessment" },
   dl_general: { purpose: "objectives", challenge: "strategies", inquiry: "strategies", agency: "engagement", dialogue: "engagement", collab: "strategies", authentic: "strategies", inclusion: "differentiation", feedback: "assessment", transfer: "strategies", reflection: "assessment" },
+  ip_en: { "1.1": "objectives", "1.2": "time", "2.1": "strategies", "2.2": "differentiation", "2.4": "technology", "2.3": "strategies", "3.1": "engagement", "3.2": "assessment", "3.3": "engagement", "4.1": "assessment", "4.2": "assessment", "5.1": "management", "5.2": "management" },
+  ip_ar: { "1.1": "objectives", "1.2": "time", "2.1": "strategies", "2.2": "differentiation", "2.4": "technology", "2.3": "strategies", "3.1": "engagement", "3.2": "assessment", "3.3": "engagement", "4.1": "assessment", "4.2": "assessment", "5.1": "management", "5.2": "management" },
   dl_arabic: { clarity: "objectives", text: "planning", inference: "strategies", dialogue: "engagement", critical: "strategies", reading: "strategies", writing: "assessment", context: "strategies", participation: "engagement", feedback: "assessment", transfer: "strategies" }
 };
 function pickFrom(list, keys) { for (const k of keys) { const f = list.find(x => x.toLowerCase().includes(k)); if (f) return f; } return ""; }
-async function makePlan() {
+const THEME_AR = {
+  objectives: "كتابة هدف التعلم ومعايير النجاح بلغة يفهمها الطلاب والعودة إليها في بداية الحصة ووسطها ونهايتها",
+  strategies: "تخطيط مهمة واحدة على الأقل في كل حصة تتطلب التحليل أو التبرير أو المقارنة بدل الاسترجاع فقط",
+  differentiation: "إعداد دعم متدرج ومهمة إثرائية في كل حصة وتجميع الطلاب وفق نتائج تحقق سريع",
+  assessment: "استخدام تحقق قصير من الفهم في كل حصة (سبورات صغيرة أو سؤال ختامي) وتعديل التدريس وفق النتائج",
+  engagement: "استخدام الأسئلة الموجهة بالأسماء دون رفع الأيدي ليشارك كل طالب مرة واحدة على الأقل في الحصة",
+  management: "الاتفاق مع الطلاب على ثلاثة إجراءات صفية واضحة وممارستها لمدة أسبوعين",
+  technology: "توظيف نشاط تفاعلي واحد على كلاسيرا مرتبط بهدف الدرس أسبوعيًا ومراجعة نتائجه مع الطلاب",
+  time: "البدء في الموعد بنشاط تهيئة جاهز وتوقيت مراحل الحصة مع ترك خمس دقائق للتحقق الختامي",
+  planning: "رفع خطط الدروس الأسبوعية كاملة على كلاسيرا قبل بداية الأسبوع"
+};
+/* Fills the debrief from the ratings and evidence taps, so nothing has to be typed. */
+function autoDebrief(V, force) {
+  const T = tool(V); if (!T || T.kind !== "rubric") return;
+  const db = V.data.debrief = V.data.debrief || {}; const r = V.data.ratings; const ar = !!T.rtl;
+  const L = v => T.levels ? `${v} – ${T.levels[v - 1]}` : `${v}/4`;
+  const rated = T.items.filter(i => r[i.n] > 0);
+  if (!rated.length) return;
+  const evOf = i => (V.data.ev[i.n] || []).join(ar ? "، " : ", ");
+  const line = i => `${i.title} (${L(r[i.n])})${evOf(i) ? (ar ? ": " : ": ") + evOf(i) : ""}`;
+  const hi = rated.slice().sort((a, b) => r[b.n] - r[a.n]); const top = hi.filter(i => r[i.n] === r[hi[0].n]).slice(0, 2);
+  const lo = rated.slice().sort((a, b) => r[a.n] - r[b.n]); const minV = r[lo[0].n];
+  const low = minV >= 4 ? [] : lo.filter(i => r[i.n] === minV).slice(0, 2);
+  const act = V.plan && V.plan.actions && V.plan.actions[0];
+  const fu = V.followUp ? (ar ? V.followUp : nice(V.followUp)) : "";
+  const set = (k, v) => { if (force || !db[k]) db[k] = v; };
+  set("strengths", top.map(line).join(ar ? "؛ " : "; ") + ".");
+  set("priorities", low.length ? low.map(line).join(ar ? "؛ " : "; ") + "." : (ar ? "الحفاظ على المستوى الحالي ونقل الممارسة المتميزة إلى الزملاء." : "Sustain the current level and share this practice with colleagues."));
+  const thLow = low.length ? (THEME_OF[V.toolId] || {})[low[0].n] : null;
+  const actTxt = low.length && act ? (ar && THEME_AR[thLow] ? THEME_AR[thLow] : act.action) : (ar ? "مشاركة الممارسة المتميزة مع الزملاء من خلال زيارة تبادلية." : "Share the strong practice with colleagues through a peer visit.");
+  set("action", `${actTxt}${fu ? (ar ? ` — المتابعة: ${fu}.` : ` — follow-up: ${fu}.`) : ""}`);
+  set("recommendation", actTxt);
+  set("support", act ? act.support : "");
+}
+async function makePlan(quiet) {
   const V = st.V; const d = st.data[V.school]; const t = teacherOf(V); const T = tool(V);
   const map = THEME_OF[V.toolId]; const r = V.data.ratings;
   const items = T.kind === "rubric" ? T.items.map(i => ({ k: i.n, title: i.title, v: r[i.n] })) : T.groups.flatMap(g => g.items).map(i => ({ k: i.k, title: i.title, v: r[i.k] }));
   const rated = items.filter(i => i.v > 0);
-  if (!rated.length) { st.msg.plan = "Rate at least one indicator first."; st.msg.planErr = 1; render(); return; }
+  if (!rated.length) { if (quiet) return; st.msg.plan = "Rate at least one indicator first."; st.msg.planErr = 1; render(); return; }
   const low = rated.slice().sort((a, b) => a.v - b.v)[0], high = rated.slice().sort((a, b) => b.v - a.v)[0];
   const tl = THEMES[map[low.k]] || THEMES.strategies, th = THEMES[map[high.k]] || THEMES.strategies;
   const area = pickFrom(d.opts.a, tl.area), strength = pickFrom(d.opts.s, th.strength), action = pickFrom(d.opts.p, tl.action);
@@ -431,11 +598,18 @@ async function makePlan() {
   const wa = ar
     ? `الأستاذ الفاضل/ ${t.name}، مرفق تقرير الزيارة الصفية (${V.date}) وخطة التطوير. نقطة القوة: ${hiAr}. أولوية التطوير: ${lowAr}. المتابعة: ${V.followUp}. ${OBS.ar}`
     : `Dear Mr. ${t.en || t.name}, attached is your classroom visit report (${nice(V.date)}) and development plan. Strength: ${high.title}. Priority: ${low.title}. Follow-up: ${nice(V.followUp)}. ${OBS.name}, ${OBS.role}`;
-  V.plan = { goal, actions: tl.acts.map(([action, timeline, support, evidence]) => ({ action, timeline, support, evidence })),
+  const rtlT = !!T.rtl; const thK = map[low.k];
+  const actsAr = [[THEME_AR[thK] || THEME_AR.strategies, "الأسبوعان 1–2", "المعلم", "خطط الدروس وعينات من أعمال الطلاب"],
+    ["حضور حصة لزميل متميز في هذا المؤشر وتطبيق أسلوب واحد منه", "الأسبوع 2", "منسق المادة", "تأمل مكتوب قصير بعد الزيارة"],
+    ["زيارة متابعة للتحقق من التحسن في المؤشر", nice(V.followUp), "المدير الأكاديمي", "تقرير زيارة المتابعة"]];
+  const goalAr = `بحلول ${V.followUp}، إظهار ممارسة متسقة في «${low.title}» بحيث تُلاحظ بمستوى 3 (فعال) فأعلى في زيارة المتابعة.`;
+  V.plan = { goal: rtlT ? goalAr : goal, actions: (rtlT ? actsAr : tl.acts).map(([action, timeline, support, evidence]) => ({ action, timeline, support, evidence })),
     emailSubject: ar ? `تقرير الزيارة الصفية وخطة التطوير – ${V.date}` : `Classroom visit report and development plan – ${nice(V.date)}`,
     emailBody: body, whatsapp: wa };
   V.tracker = { s: strength, a: area, p: action };
-  st.msg.plan = `Plan drafted from the lowest-rated indicator (${low.title}). Review and edit before sending.`; st.msg.planErr = 0; save(); render();
+  autoDebrief(V, !quiet);
+  if (quiet) { save(); return; }
+  st.msg.plan = `Plan redrafted from the lowest-rated indicator (${low.title}).`; st.msg.planErr = 0; save(); render();
 }
 
 /* ---------- tracker writes ---------- */
@@ -456,7 +630,8 @@ async function saveVisitDb() { loadVisits(); }
 function emailHtml(V) {
   const t = teacherOf(V); const p = V.plan || {}; const ar = /arab/i.test(t.lang || "");
   const body = (p.emailBody || (V.toolId === "walk" ? `${V.data.debrief.praise || ""}\n\n${V.data.debrief.next || ""}` : "Please find attached the report from my recent visit to your class.")).split(/\n+/).map(x => `<p>${esc(x)}</p>`).join("");
-  const plan = (p.actions || []).length ? `<h3 style="color:#0d5b70">Professional development plan</h3><p><b>Goal:</b> ${esc(p.goal)}</p><table cellpadding="6" style="border-collapse:collapse;border:1px solid #ccd" dir="ltr"><tr style="background:#e8f2f5"><th align="left">Action</th><th align="left">Timeline</th><th align="left">Support</th><th align="left">Evidence</th></tr>${p.actions.map(a => `<tr><td style="border-top:1px solid #ccd">${esc(a.action)}</td><td style="border-top:1px solid #ccd">${esc(a.timeline)}</td><td style="border-top:1px solid #ccd">${esc(a.support)}</td><td style="border-top:1px solid #ccd">${esc(a.evidence)}</td></tr>`).join("")}</table>${V.followUp ? `<p><b>Follow-up:</b> ${esc(nice(V.followUp))}</p>` : ""}` : "";
+  const pa = isAr(p.goal || "");
+  const plan = (p.actions || []).length ? `<div dir="${pa ? "rtl" : "ltr"}"><h3 style="color:#0d5b70">${pa ? "خطة التطوير المهني" : "Professional development plan"}</h3><p><b>${pa ? "الهدف" : "Goal"}:</b> ${esc(p.goal)}</p><table cellpadding="6" style="border-collapse:collapse;border:1px solid #ccd"><tr style="background:#e8f2f5"><th align="${pa ? "right" : "left"}">${pa ? "الإجراء" : "Action"}</th><th align="${pa ? "right" : "left"}">${pa ? "المدة" : "Timeline"}</th><th align="${pa ? "right" : "left"}">${pa ? "الدعم" : "Support"}</th><th align="${pa ? "right" : "left"}">${pa ? "الدليل" : "Evidence"}</th></tr>${p.actions.map(a => `<tr><td style="border-top:1px solid #ccd">${esc(a.action)}</td><td style="border-top:1px solid #ccd">${esc(a.timeline)}</td><td style="border-top:1px solid #ccd">${esc(a.support)}</td><td style="border-top:1px solid #ccd">${esc(a.evidence)}</td></tr>`).join("")}</table>${V.followUp ? `<p><b>${pa ? "المتابعة" : "Follow-up"}:</b> ${esc(pa ? V.followUp : nice(V.followUp))}</p>` : ""}</div>` : "";
   return `<div dir="${ar ? "rtl" : "ltr"}" style="font-family:Arial,Tahoma,sans-serif;font-size:15px;color:#16262c">${body}</div>${plan}<p style="margin-top:18px">${esc(OBS.name)}<br>${esc(OBS.role)}<br>${esc(SCHOOLS[V.school].name)} · Al-Motaqadimah Schools Company</p>`;
 }
 async function sendEmail(V) {
@@ -494,6 +669,7 @@ document.querySelector(".tabs").addEventListener("click", e => {
 view.addEventListener("input", e => {
   const el = e.target;
   if (el.dataset.bind) { const obj = st.view === "walk" ? st.W : st.V; if (obj) { setPath(obj, el.dataset.bind, el.value); save(); } }
+  if (el.dataset.nbind && st.N) { st.N[el.dataset.nbind] = el.value; if (el.dataset.nbind === "note") { const keep = st.N.note; noticeText(st.N); st.N.note = keep; const bx = $("#nbody"); if (bx) bx.value = st.N.body; } }
   if (el.dataset.act === "search") { st.q = el.value; const pos = el.selectionStart; render(); const n = $("#tq"); if (n) { n.focus(); n.setSelectionRange(pos, pos); } }
   if (el.dataset.act === "semail") { st.emails[el.dataset.k] = el.value; }
 });
@@ -502,6 +678,8 @@ view.addEventListener("change", async e => {
   if (el.dataset.act === "pmonth") { P.month = el.value; P.week = "all"; render(); }
   if (el.dataset.act === "pweek") { P.week = el.value; render(); }
   if (el.dataset.act === "semail") saveEmail(el.dataset.k, el.value);
+  if (el.dataset.nbind === "week" && st.N) { st.N.week = el.value; noticeText(st.N); render(); }
+  if (el.dataset.nbind === "note" && st.N) render();
   if (el.dataset.bind === "date") { const o = st.view === "walk" ? st.W : st.V; if (o) { o.date = el.value; autoSession(o); save(); render(); } }
 });
 async function saveEmail(k, v) {
@@ -518,23 +696,56 @@ view.addEventListener("click", async e => {
     else if (a === "startvisit") newVisit(b.dataset.t);
     else if (a === "startwalk") newWalk(b.dataset.t);
     else if (a === "saveemail") { await saveEmail(b.dataset.k, $("#em").value); st.msg.email = "Saved."; render(); }
-    else if (a === "mode") { V.mode = b.dataset.v; const arT = /arab|عرب/i.test(teacherOf(V).subject || ""); V.toolId = V.mode === "online" ? (arT ? "online_ar" : "online") : (arT ? "dl_arabic" : "dl_general"); V.data.ratings = {}; save(); render(); }
-    else if (a === "tool") { V.toolId = b.dataset.v; V.data.ratings = {}; save(); render(); }
+    else if (a === "mode") { V.mode = b.dataset.v; V.toolManual = false; autoTool(V); V.data.ratings = {}; V.data.ev = {}; V.plan = null; save(); render(); }
+    else if (a === "tool") { V.toolId = b.dataset.v; V.toolManual = true; V.data.ratings = {}; V.data.ev = {}; V.plan = null; save(); render(); }
+    else if (a === "note") { st.noteOpen = st.noteOpen || {}; st.noteOpen[b.dataset.k] = !st.noteOpen[b.dataset.k]; render(); const ta = document.querySelector(`textarea[data-bind="data.notes.${b.dataset.k}"]`); if (ta) ta.focus(); }
     else if (a === "rate") { const k = b.dataset.k, v = +b.dataset.v; V.data.ratings[k] = V.data.ratings[k] === v ? undefined : v; save(); render(); }
     else if (a === "ev" || a === "focus" || a === "voice") {
       const list = a === "ev" ? (V.data.ev[b.dataset.k] = V.data.ev[b.dataset.k] || []) : V.data[a]; const v = b.dataset.v; const i = list.indexOf(v); i < 0 ? list.push(v) : list.splice(i, 1); save(); render();
     }
     else if (a === "vstep") { const from = V.step; V.step = Math.max(0, Math.min(3, V.step + +b.dataset.v));
       if (from === 0 && V.step === 1 && !V.startedAt) V.startedAt = Date.now();
-      if (from === 1 && V.step === 2 && V.startedAt && !V.durationSet) { V.extra.duration = mins(V.startedAt) + " min"; V.durationSet = true; } if (V.step === 3) { st.pdf = null; st.pdfErr = 0; } save(); render(); window.scrollTo(0, 0); }
-    else if (a === "wnext") { if (!V.extra.minutes && V.startedAt) V.extra.minutes = String(mins(V.startedAt)); V.step = 1; st.pdf = null; st.pdfErr = 0; save(); render(); window.scrollTo(0, 0); }
+      if (from === 1 && V.step === 2 && V.startedAt && !V.durationSet) { V.extra.duration = mins(V.startedAt) + " min"; V.durationSet = true; }
+      if (from === 1 && V.step === 2) { if (!V.plan) await makePlan(true); else autoDebrief(V); } if (V.step === 3) { st.pdf = null; st.pdfErr = 0; } save(); render(); window.scrollTo(0, 0); }
+    else if (a === "wnext") { if (!V.extra.minutes && V.startedAt) V.extra.minutes = String(mins(V.startedAt)); walkTexts(V, true); V.step = 1; st.pdf = null; st.pdfErr = 0; save(); render(); window.scrollTo(0, 0); }
+    else if (a === "wallyes") { TOOLS.walk.forEach(([c]) => { if (V.data.ratings[c] == null) V.data.ratings[c] = 3; }); save(); render(); }
+    else if (a === "wtexts") { walkTexts(V, false); st.pdf = null; st.pdfErr = 0; save(); render(); }
     else if (a === "vcancel" || a === "wcancel" || a === "vdone") { if (a === "vdone" || !V || V.done.tracker || !Object.keys(V.data.ratings).length || b.dataset.sure) { if (st.view === "walk") st.W = null; else st.V = null; st.pdf = null; st.msg = {}; save(); st.view = st.teacher ? "profile" : "home"; render(); } else { b.dataset.sure = 1; b.textContent = "Discard? Tap again"; } }
-    else if (a === "sess") { const x = sessions(V)[+b.dataset.i]; if (x) { useSession(V, x); save(); render(); } }
+    else if (a === "sess") { const x = sessions(V)[+b.dataset.i]; if (x) { useSession(V, x); if (st.view === "visit" && !Object.keys(V.data.ratings).length) autoTool(V); save(); render(); } }
     else if (a === "plan") await makePlan();
     else if (a === "tracker") {
       b.disabled = true; st.msg.tracker = "Writing to the tracker…"; st.msg.trackerErr = 0; render();
       const done = await updateTracker(V); V.done.tracker = true; await saveVisitDb(V); save();
       st.msg.tracker = "Updated: " + done.join(" · "); render(); loadSchool(V.school).then(() => { if (st.view === "visit" || st.view === "walk") render(); });
+    }
+    else if (a === "notice") newNotice(b.dataset.t, b.dataset.type);
+    else if (a === "nclose") { const back = st.N && st.N.back; st.N = null; st.msg = {}; st.view = back === "visit" || back === "walk" ? back : (st.teacher ? "profile" : "home"); render(); }
+    else if (a === "nreason") { const N = st.N; const i = N.reasons.indexOf(b.dataset.v); i < 0 ? N.reasons.push(b.dataset.v) : N.reasons.splice(i, 1); noticeText(N); render(); }
+    else if (a === "nsend") {
+      const N = st.N; const inp = $("#nem"); if (inp) await saveEmail(inp.dataset.k, inp.value);
+      const to = (st.emails[N.school + "|" + N.teacher] || "").trim(); if (!/^\S+@\S+\.\S+$/.test(to)) throw new Error("Choose the teacher's email first.");
+      const ar = isAr(N.body); st.msg.nemail = "Sending…"; st.msg.nemailErr = 0; render();
+      const html = `<div dir="${ar ? "rtl" : "ltr"}" style="font-family:Arial,Tahoma,sans-serif;font-size:15px;color:#16262c">${N.body.split(/\n+/).map(x => `<p>${esc(x)}</p>`).join("")}</div><p style="margin-top:18px;color:#555">${esc(SCHOOLS[N.school].name)} · Al-Motaqadimah Schools Company</p>`;
+      await api("sendEmail", { to, subject: N.subject, html }); N.done.email = true; st.msg.nemail = "Email sent to " + to + ".";
+      await recordNotice(N, "Email"); render();
+    }
+    else if (a === "nwa") {
+      const N = st.N; const t = (st.data[N.school].teachers || []).find(x => x.name === N.teacher) || {}; const nb = waNumber(t.mobile);
+      st.msg.nwaLink = "https://wa.me/" + (nb || "") + "?text=" + encodeURIComponent(N.subject + "\n\n" + N.body);
+      window.open(st.msg.nwaLink, "_blank"); await recordNotice(N, "WhatsApp"); render();
+    }
+    else if (a === "allsend") {
+      const inp = $("#sem"); if (inp) await saveEmail(inp.dataset.k, inp.value);
+      const to = (st.emails[V.school + "|" + V.teacher] || "").trim();
+      if (!/^\S+@\S+\.\S+$/.test(to)) throw new Error("Choose the teacher's email first.");
+      b.disabled = true;
+      if (!V.done.tracker) { st.msg.tracker = "Writing to the tracker…"; st.msg.trackerErr = 0; render();
+        try { const done = await updateTracker(V); V.done.tracker = true; save(); st.msg.tracker = "Tracker: " + done.join(" · "); loadVisits(); }
+        catch (x) { st.msg.tracker = errText(x); st.msg.trackerErr = 1; render(); return; } }
+      if (!V.done.email) { st.msg.email = "Sending the email…"; st.msg.emailErr = 0; render();
+        try { await sendEmail(V); V.done.email = true; save(); st.msg.email = "Email sent to " + to + " with the PDF attached."; }
+        catch (x) { st.msg.email = errText(x); st.msg.emailErr = 1; } }
+      render(); loadSchool(V.school).then(() => { if (st.view === "visit" || st.view === "walk") render(); });
     }
     else if (a === "email") {
       const inp = $("#sem"); if (inp) await saveEmail(inp.dataset.k, inp.value);
@@ -555,7 +766,7 @@ view.addEventListener("click", async e => {
     else if (a === "install") { if (st.bip) { st.bip.prompt(); st.bip = null; render(); } }
     else if (a === "hopen") { const v = st.visits.find(x => x.id === b.dataset.id); if (v) { const c = JSON.parse(JSON.stringify(v)); st.school = c.school; if (c.toolId === "walk") { c.step = 1; st.W = c; st.view = "walk"; } else { c.step = 3; st.V = c; st.view = "visit"; } st.pdf = null; st.pdfErr = 0; st.msg = {}; render(); } }
   } catch (x) {
-    const k = a === "tracker" ? "tracker" : a === "email" ? "email" : a === "plan" ? "plan" : a === "savecfg" ? "cfg" : "wa";
+    const k = a === "tracker" ? "tracker" : a === "email" || a === "allsend" ? "email" : a === "plan" ? "plan" : a === "savecfg" ? "cfg" : a === "nsend" ? "nemail" : "wa";
     st.msg[k] = errText(x); st.msg[k + "Err"] = 1; render();
   }
 });

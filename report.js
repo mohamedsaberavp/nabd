@@ -146,7 +146,7 @@
         const r = (v.data.ratings || {})[it.n]; const ev = ((v.data.ev || {})[it.n] || []).join(", ");
         const note = (v.data.notes || {})[it.n] || "";
         const desc = r > 0 ? it.r[r - 1] : "";
-        drawRow([it.n + ". " + it.title + "\n" + it.domain, r == null ? "—" : lab(r), [ev && "✓ " + ev, note, desc && (T.rtl ? "المستوى: " : "Level: ") + desc].filter(Boolean).join("\n") || "—"], {});
+        drawRow([(String(it.n).includes(".") ? it.n + " " : it.n + ". ") + it.title + "\n" + it.domain, r == null ? "—" : lab(r) + (T.levels && r > 0 ? "\n" + T.levels[r - 1] : ""), [ev && "✓ " + ev, note, desc && (T.rtl ? "المستوى: " : "Level: ") + desc].filter(Boolean).join("\n") || "—"], {});
       });
     } else {
       T.groups.forEach(gp => {
