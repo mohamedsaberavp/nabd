@@ -205,6 +205,54 @@
     return d.pages;
   }
 
+  /* ---- one-to-one meeting record (المداولة الإشرافية) ---- */
+  async function renderMeeting(v) {
+    await (document.fonts && document.fonts.load ? Promise.all([document.fonts.load(`400 20px "IBM Plex Sans Arabic"`), document.fonts.load(`700 20px "IBM Plex Sans Arabic"`)]).catch(() => {}) : 0);
+    const [logoS, logoC, sign, tsig] = await Promise.all([loadImg(v.school.logo), loadImg("msc.png"), (window.NABD_SIGN ? loadImg(window.NABD_SIGN) : Promise.resolve(null)), (v.sig ? loadImg(v.sig) : Promise.resolve(null))]);
+    const ar = !!v.ar; const L = (a, e) => ar ? a : e; const d = new Doc(); const w = W - 2 * M;
+    const title = L("محضر المداولة الإشرافية", "One-to-One Meeting Record");
+    d.onPage = doc => { if (logoS) doc.g.drawImage(logoS, M, 30, 60 * logoS.width / logoS.height, 60); doc.text(title + " · " + v.teacher.name, M + 100, 44, w - 100, { size: 19, color: MUTED, align: "right", rtl: false }); doc.rect(M, 104, w, 2, LINE); doc.y = 130; };
+    const lh = 150;
+    if (logoS) d.g.drawImage(logoS, M, M - 20, lh * logoS.width / logoS.height, lh);
+    if (logoC) d.g.drawImage(logoC, W - M - 130, M - 10, 130, 130 * logoC.height / logoC.width);
+    d.text(title, M + 200, M + 10, w - 400, { size: 36, weight: 700, color: TEAL, align: "center" });
+    d.text(L("لقاء فردي بعد الزيارة لتقديم التوصيات والاتفاق على إجراءات التحسين", "Post-visit conversation: recommendations and agreed improvement actions"), M + 200, M + 62, w - 400, { size: 19, color: INK, align: "center" });
+    d.text(v.school.name + " · Al-Motaqadimah Schools Company", M + 200, M + 104, w - 400, { size: 17, color: MUTED, align: "center", rtl: false });
+    d.y = M + lh + 6; d.rect(M, d.y, w, 6, TEAL); d.rect(M, d.y + 6, w, 3, GREEN); d.y += 30;
+    const info = [[L("المعلم", "Teacher"), v.teacher.name], [L("المادة", "Subject"), v.subject], [L("تاريخ المداولة", "Meeting date"), v.date], [L("الوقت", "Time"), v.time], [L("الزيارة المرتبطة", "Linked visit"), v.visit], [L("الأسبوع", "Week"), v.week],
+      [L("المشرف", "Observer"), L("محمد صابر رمضان – المدير الأكاديمي", "Mohamed Saber Ramadan – Academic Director")], [L("موعد المتابعة", "Follow-up"), v.followUp]];
+    const cw = (w - 20) / 2; let col = 0, rowY = d.y, rowH = 0;
+    info.forEach(([k, val]) => { const h = d.measure(val || "—", cw - 190, { size: 20 }) + 18; const x = ar ? M + (1 - col) * (cw + 20) : M + col * (cw + 20);
+      d.rect(x, rowY, cw, h, null, LINE);
+      if (ar) { d.text(k, x + cw - 172, rowY + 9, 160, { size: 17, weight: 600, color: MUTED, rtl: true }); d.text(val || "—", x + 12, rowY + 9, cw - 190, { size: 20 }); }
+      else { d.text(k, x + 12, rowY + 9, 170, { size: 17, weight: 600, color: MUTED, rtl: false }); d.text(val || "—", x + 180, rowY + 9, cw - 190, { size: 20 }); }
+      rowH = Math.max(rowH, h); col++; if (col === 2) { col = 0; rowY += rowH; rowH = 0; } });
+    d.y = rowY + rowH + 20;
+    const sec = t => { d.ensure(90); d.y += 14; d.rect(ar ? W - M - 8 : M, d.y, 8, 34, GREEN); d.text(t, ar ? M : M + 22, d.y + 1, w - 22, { size: 26, weight: 700, color: TEAL }); d.y += 50; };
+    const list = items => { (items || []).forEach(x => { const h = d.measure("• " + x, w - 24, { size: 21 }) + 14; d.ensure(h); d.rect(M, d.y, w, h - 4, SOFT); d.text("• " + x, M + 12, d.y + 6, w - 24, { size: 21 }); d.y += h; }); };
+    sec(L("ملخص الزيارة", "Visit summary"));
+    if (v.strengths) d.field(L("نقاط القوة", "Strengths"), v.strengths);
+    if (v.priorities) d.field(L("أولويات التحسين", "Improvement priorities"), v.priorities);
+    sec(L("تأمل المعلم واستجابته", "Teacher's reflection")); list(v.reflection);
+    sec(L("التوصيات والإرشادات المقدمة", "Tips and recommendations given")); list(v.tips);
+    sec(L("الإجراءات المتفق عليها", "Agreed actions")); list((v.actions || []).map(a => `${a.text} — ${L("قبل", "by")} ${a.due}`));
+    sec(L("الدعم المقدم", "Support offered")); list(v.support);
+    /* signatures */
+    d.ensure(320); d.y += 24; const bw = (w - 40) / 2; const xO = ar ? M + bw + 40 : M, xT = ar ? M : M + bw + 40;
+    d.text(L("المشرف", "Observer"), xO, d.y, bw, { size: 18, weight: 600, color: MUTED });
+    d.text(L("المعلم: أقرّ بحضور المداولة واستلام التوصيات", "Teacher: I attended the meeting and received the recommendations"), xT, d.y, bw, { size: 18, weight: 600, color: MUTED });
+    if (sign) d.g.drawImage(sign, xO, d.y + 30, 200, 200 * sign.height / sign.width);
+    if (tsig) d.g.drawImage(tsig, xT, d.y + 34, 330, 330 * tsig.height / tsig.width);
+    else if (v.declined) d.text(L("رفض المعلم التوقيع", "Teacher declined to sign"), xT, d.y + 100, bw, { size: 22, weight: 700, color: "#a61b1b" });
+    const sy = d.y + 210; d.rect(xO, sy, bw, 2, INK); d.rect(xT, sy, bw, 2, INK);
+    d.text(L("محمد صابر رمضان", "Mohamed Saber Ramadan"), xO, sy + 12, bw, { size: 23, weight: 700 }); d.text(L("المدير الأكاديمي", "Academic Director"), xO, sy + 46, bw, { size: 20, color: MUTED });
+    d.text(v.teacher.name, xT, sy + 12, bw, { size: 23, weight: 700 }); d.text(v.date, xT, sy + 46, bw, { size: 20, color: MUTED, rtl: false, align: ar ? "right" : "left" });
+    d.pages.forEach((c, i) => { d.g = c.getContext("2d"); d.rect(M, H - M - 30, w, 2, LINE);
+      d.text("Al-Motaqadimah Schools Company · " + v.school.name + " · Nabd", M, H - M - 18, w - 160, { size: 16, color: MUTED, rtl: false });
+      d.text(`Page ${i + 1} of ${d.pages.length}`, W - M - 160, H - M - 18, 160, { size: 16, color: MUTED, align: "right", rtl: false }); });
+    return d.pages;
+  }
+
   /* ---- minimal PDF writer: one JPEG per A4 page ---- */
   function dataUrlBytes(u) { const b = atob(u.split(",")[1]); const a = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) a[i] = b.charCodeAt(i); return a; }
   function pdfFromCanvases(canvases, quality) {
@@ -232,6 +280,12 @@
   }
 
   window.NabdReport = {
+    async buildMeeting(v) {
+      const pages = await renderMeeting(v);
+      let q = 0.8, blob = pdfFromCanvases(pages, q);
+      while (blob.size > 600000 && q > 0.45) { q -= 0.12; blob = pdfFromCanvases(pages, q); }
+      return { pages, blob };
+    },
     async build(v) {
       const pages = await render(v);
       let q = 0.78, blob = pdfFromCanvases(pages, q);

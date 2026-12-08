@@ -105,6 +105,7 @@ function render() {
   if (st.view === "visit" && st.V) { if (okd(st.V)) return renderVisit(); view.innerHTML = `<div class="loading">Opening the visit\u2026</div>`; return; }
   if (st.view === "walk" && st.W) { if (okd(st.W)) return renderWalk(); view.innerHTML = `<div class="loading">Opening the walkthrough\u2026</div>`; return; }
   if (st.view === "history") return renderHistory();
+  if (st.view === "meeting" && st.M) { if (st.data[st.M.school] && st.data[st.M.school].weeks) return renderMeeting(); }
   if (st.view === "notice" && st.N) { if (st.data[st.N.school] && st.data[st.N.school].weeks) return renderNotice(); }
   if (!d || d.loading && !d.teachers) { view.innerHTML = `<div class="loading">Reading the ${esc(SCHOOLS[st.school].short)} tracker…</div>`; return; }
   if (d.error) { view.innerHTML = `<div class="card"><h2>Couldn't read the tracker</h2><p class="status err">${esc(d.error)}</p><button class="btn" data-act="reload">Try again</button></div>`; return; }
@@ -130,7 +131,9 @@ function renderHome(d) {
   const visits = ss.reduce((a, s) => a + s.visits, 0), walks = ss.reduce((a, s) => a + s.walks, 0);
   const notVisited = d.teachers.filter(t => !monthVisits(d, t.name, P.month));
   const today = iso(new Date());
-  const fus = st.visits.filter(v => v.school === st.school && v.followUp && !v.followDone && v.followUp <= iso(new Date(Date.now() + 7 * 864e5))).sort((a, b) => a.followUp < b.followUp ? -1 : 1);
+  const meetIds = new Set(st.visits.filter(v => v.kind === "meeting").map(v => v.visitId));
+  const due = st.visits.filter(v => v.kind !== "meeting" && v.toolId !== "walk" && v.school === st.school && !meetIds.has(v.id) && v.date >= iso(new Date(Date.now() - 21 * 864e5))).sort((a, b) => a.date < b.date ? 1 : -1);
+  const fus = st.visits.filter(v => v.kind !== "meeting" && v.school === st.school && v.followUp && !v.followDone && v.followUp <= iso(new Date(Date.now() + 7 * 864e5))).sort((a, b) => a.followUp < b.followUp ? -1 : 1);
   const label = P.week === "all" ? P.month : P.week;
   view.innerHTML = `
   <h1>${esc(S.short)} · ${esc(label)}</h1>
@@ -154,6 +157,7 @@ function renderHome(d) {
   ${(d.tom && d.tom[1] && d.tom[1][0]) ? `<div class="card"><h2 style="margin-top:0">🏆 Teacher of the Month</h2><p style="font-size:18px;margin:4px 0"${dir(d.tom[1][0])}><b>${esc(d.tom[1][0])}</b></p><p class="small mut">${esc(d.tom[2] ? d.tom[2][0] : "")}</p>
     <p class="small">Stage winners: ${[1, 2, 3].map(i => d.tom[i] && d.tom[i][11] ? `${esc(d.tom[i][10])}: <b>${esc(d.tom[i][11])}</b>` : "").filter(Boolean).join(" · ")}</p>
     <button class="btn green" data-act="notice" data-type="tom" data-t="${esc(d.tom[1][0])}">Send congratulations</button></div>` : ""}
+  ${due.length ? `<div class="card"><h2 style="margin-top:0">🤝 One-to-one meetings due (${due.length})</h2>${due.map(v => `<div class="item"><div><b${dir(v.teacher)}>${esc(v.teacher)}</b><div class="small mut">Class visit · ${esc(nice(v.date))}</div></div><button class="chip" data-act="meet" data-id="${esc(v.id)}">Start</button></div>`).join("")}</div>` : ""}
   <div class="card"><h2 style="margin-top:0">Follow-ups due</h2>
   ${fus.length ? fus.map(v => `<div class="item"><div><b${dir(v.teacher)}>${esc(v.teacher)}</b><div class="small mut">${esc(v.planGoal || v.toolLabel || "")}</div></div><div class="row"><span class="tag" style="${v.followUp < today ? "color:var(--bad)" : ""}">${esc(nice(v.followUp))}</span><button class="chip" data-act="fudone" data-id="${esc(v.id)}">Done</button></div></div>`).join("") : `<p class="mut">No follow-ups due in the next 7 days.</p>`}</div>`;
 }
@@ -276,7 +280,7 @@ function summary(V) {
 }
 const mins = t => t ? Math.max(1, Math.round((Date.now() - t) / 60000)) : 0;
 setInterval(() => { const el = document.getElementById("timer"); const o = st.view === "walk" ? st.W : st.V; if (el && o && o.startedAt) el.textContent = `\u23f1 ${st.view === "walk" ? "In the room" : "Observing"} for ${mins(o.startedAt)} min \u00b7 started ${new Date(o.startedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`; }, 20000);
-function save() { try { localStorage.setItem("nabd.V", JSON.stringify(st.V)); localStorage.setItem("nabd.W", JSON.stringify(st.W)); } catch (e) { } }
+function save() { try { localStorage.setItem("nabd.V", JSON.stringify(st.V)); localStorage.setItem("nabd.W", JSON.stringify(st.W)); localStorage.setItem("nabd.M", JSON.stringify(st.M || null)); } catch (e) { } }
 function setPath(o, path, v) { const p = path.split("."); let x = o; for (let i = 0; i < p.length - 1; i++) { x[p[i]] = x[p[i]] || {}; x = x[p[i]]; } x[p[p.length - 1]] = v; }
 function getPath(o, path) { return path.split(".").reduce((x, k) => x == null ? x : x[k], o); }
 const fld = (obj, path, label, type = "text", ph = "") => `<div><label class="f" for="f-${path}">${esc(label)}</label>${type === "area" ? `<textarea id="f-${path}" data-bind="${path}"${dir(label)} placeholder="${esc(ph)}">${esc(getPath(obj, path) || "")}</textarea>` : `<input id="f-${path}" type="${type}" data-bind="${path}" value="${esc(getPath(obj, path) || "")}" placeholder="${esc(ph)}">`}</div>`;
@@ -373,6 +377,7 @@ function finishPanel(V, t, kind) {
     <button class="btn wa" data-act="wa"${st.pdf ? "" : " disabled"}>WhatsApp</button>
     <button class="btn alt" data-act="savepdf"${st.pdf ? "" : " disabled"}>Save PDF</button></div>${line("wa")}
     ${m.waLink ? `<p class="small">PDF saved to your device. <a href="${esc(m.waLink)}" target="_blank" rel="noopener">Open WhatsApp chat with ${esc(t.name)}</a> and attach the PDF.</p>` : ""}</div>
+  <div class="card" style="border:2px solid var(--green,#6f9a25)"><h2 style="margin-top:0">🤝 One-to-one meeting</h2><p class="small mut">Sit with the teacher now: tips, agreed actions and support are already prepared from this ${kind === "walk" ? "walkthrough" : "visit"}. The teacher signs on the screen and receives the record by email.</p><button class="btn green" data-act="meet">Start one-to-one meeting</button></div>
   <div class="row" style="gap:8px;margin:6px 0 12px"><button class="chip" data-act="notice" data-type="thanks" data-t="${esc(V.teacher)}">🌟 Send appreciation</button><button class="chip" data-act="notice" data-type="warning" data-t="${esc(V.teacher)}">⚠️ Send warning</button></div>
   <div class="btns"><button class="btn green" data-act="vdone">Done</button></div>`;
 }
@@ -623,6 +628,143 @@ async function pdAutoApplied(V) {
   });
   if (ups.length) await pdSave(V.school, ups);
   return ups.map(u => (d.pd.sessions.find(x => x.col === u.col) || {}).title);
+}
+
+/* ---------- one-to-one meeting (المداولة الإشرافية) ---------- */
+const TIPS = {
+  objectives: { en: ["Share the learning objective and success criteria at the start and check them at the end", "Write success criteria in student-friendly words on the board", "Close the lesson by asking 3 students what they learned"],
+                ar: ["عرض هدف التعلم ومعايير النجاح في بداية الحصة والعودة إليها في نهايتها", "كتابة معايير النجاح بلغة يفهمها الطلاب على السبورة", "ختم الحصة بسؤال ثلاثة طلاب عمّا تعلموه"] },
+  strategies: { en: ["Plan one higher-order task (analyse, justify, compare) every lesson", "Use think–pair–share and give wait time before answers", "Ask follow-up 'why' questions instead of accepting one-word answers"],
+                ar: ["تخطيط مهمة تفكير عليا (تحليل، تبرير، مقارنة) في كل حصة", "استخدام استراتيجية فكّر–زاوج–شارك ومنح وقت انتظار قبل الإجابة", "طرح أسئلة متابعة (لماذا؟) بدل قبول إجابات من كلمة واحدة"] },
+  differentiation: { en: ["Prepare a scaffold for weaker students and an extension task for advanced students", "Group students using a quick check at the start of the lesson", "Give sentence frames or worked examples to students who need support"],
+                     ar: ["إعداد دعم متدرج للطلاب الأقل مستوى ومهمة إثرائية للمتقدمين", "تجميع الطلاب وفق نتيجة تحقق سريع في بداية الحصة", "تقديم أمثلة محلولة أو قوالب جمل للطلاب المحتاجين للدعم"] },
+  assessment: { en: ["Check the understanding of the whole class (mini-whiteboards, Classera quiz, exit ticket)", "Give specific feedback: what is right, what to improve and how", "Reteach the most common mistake before moving on"],
+                ar: ["التحقق من فهم جميع الطلاب (سبورات صغيرة، اختبار كلاسيرا، بطاقة خروج)", "تقديم تغذية راجعة محددة: ما الصحيح وما يحتاج تحسينًا وكيف", "إعادة شرح الخطأ الأكثر شيوعًا قبل الانتقال"] },
+  engagement: { en: ["Use named, no-hands-up questioning so every student takes part", "Give pair or group roles in at least one task per lesson", "Involve quiet students with short, targeted questions"],
+                ar: ["استخدام الأسئلة الموجهة بالأسماء دون رفع الأيدي ليشارك جميع الطلاب", "توزيع أدوار ثنائية أو جماعية في مهمة واحدة على الأقل في كل حصة", "إشراك الطلاب الأقل مشاركة بأسئلة قصيرة موجهة"] },
+  management: { en: ["Agree three clear classroom routines and practise them for two weeks", "Praise expected behaviour specifically and consistently", "Plan smooth transitions between activities"],
+                ar: ["الاتفاق على ثلاثة إجراءات صفية واضحة وممارستها لمدة أسبوعين", "الثناء المحدد والمستمر على السلوك المتوقع", "تخطيط انتقالات سلسة بين الأنشطة"] },
+  technology: { en: ["Use one interactive Classera activity linked to the lesson objective", "Let students use the devices to practise, not only to watch", "Review the Classera results with students"],
+                ar: ["توظيف نشاط تفاعلي واحد على كلاسيرا مرتبط بهدف الدرس", "إتاحة الأجهزة للطلاب للتطبيق لا للمشاهدة فقط", "مراجعة نتائج كلاسيرا مع الطلاب"] },
+  time: { en: ["Start on time with a ready warm-up task", "Time each stage of the lesson and keep 5 minutes for the closing check", "Use a visible timer for tasks"],
+          ar: ["البدء في الموعد بنشاط تهيئة جاهز", "توقيت مراحل الحصة وترك خمس دقائق للتحقق الختامي", "استخدام مؤقت ظاهر للمهام"] },
+  planning: { en: ["Upload complete lesson plans on Classera before the week starts", "Prepare all resources before the lesson", "Plan the lesson around the success criteria"],
+              ar: ["رفع خطط الدروس كاملة على كلاسيرا قبل بداية الأسبوع", "تجهيز جميع المصادر قبل الحصة", "بناء الحصة حول معايير النجاح"] }
+};
+const REFLECT = { en: ["Agrees with the feedback", "Explained the reasons behind his choices", "Identified his own area for improvement", "Asked for support", "Committed to the agreed actions", "Partly disagrees (discussed)"],
+                  ar: ["يتفق مع الملاحظات", "وضّح أسباب ممارساته", "حدّد بنفسه مجال التحسين", "طلب الدعم", "التزم بالإجراءات المتفق عليها", "يختلف جزئيًا (تمت المناقشة)"] };
+const SUPPORT = { en: ["Model lesson", "Peer visit", "Workshop / training", "Coaching session", "Resources shared", "Classera support"],
+                  ar: ["حصة نموذجية", "زيارة تبادلية", "ورشة تدريبية", "جلسة توجيه فردية", "مشاركة مصادر", "دعم على كلاسيرا"] };
+const WALK_THEME = { G: "objectives", H: "planning", I: "engagement", J: "differentiation", L: "assessment", M: "time", N: "engagement", O: "management", U: "time", K: "technology" };
+const addDays = (isoD, n) => iso(new Date(new Date((isoD || iso(new Date())) + "T12:00:00").getTime() + n * 864e5));
+function meetingThemes(src) {
+  const out = [];
+  if (src.toolId === "walk") TOOLS.walk.filter(([c]) => src.data.ratings[c] != null && src.data.ratings[c] < 3).sort((a, b) => src.data.ratings[a[0]] - src.data.ratings[b[0]]).forEach(([c]) => { const th = WALK_THEME[c]; if (th && !out.includes(th)) out.push(th); });
+  else { const T = tool(src); const map = THEME_OF[src.toolId] || {}; if (T && T.items) T.items.filter(i => src.data.ratings[i.n] > 0).sort((a, b) => src.data.ratings[a.n] - src.data.ratings[b.n]).forEach(i => { const th = map[i.n]; if (th && !out.includes(th) && src.data.ratings[i.n] < 4) out.push(th); }); }
+  return out;
+}
+function newMeeting(src) {
+  const t = teacherOf(src);
+  /* Arabic only for identity subjects (Arabic, Islamic Studies, Qur'an, Social Studies in Arabic / H&G); English for everyone else */
+  const ar = /_ar$/.test(src.toolId || "") || (!/^(ip_en|online)$/.test(src.toolId || "") && isIdentity(src)); const L = ar ? "ar" : "en"; const walk = src.toolId === "walk";
+  const db = src.data.debrief || {}; const sm = walk ? null : summary(src);
+  const themes = meetingThemes(src).slice(0, 3); if (!themes.length) themes.push("strategies"); const tips = []; themes.forEach(th => TIPS[th][L].forEach(x => tips.push(x)));
+  const acts = walk ? (db.next ? [{ text: db.next.replace(/\.$/, ""), due: addDays(iso(new Date()), 14) }] : [])
+    : ((src.plan && src.plan.actions) || []).slice(0, 3).map((a, i) => ({ text: a.action, due: addDays(iso(new Date()), [14, 21, 28][i]) }));
+  const sup = ((src.plan && src.plan.actions) || []).map(a => a.support || "").join(" ").toLowerCase();
+  const support = [];
+  if (/peer|زميل/.test(sup)) support.push(SUPPORT[L][1]); if (/coordinator|منسق|director|المدير/.test(sup)) support.push(SUPPORT[L][3]); if (/pd|workshop|ورشة|training/.test(sup)) support.push(SUPPORT[L][2]);
+  if (!support.length) support.push(SUPPORT[L][3]);
+  const dd = st.data[src.school]; const curW = (dd && dd.current) || src.week;
+  st.M = { id: "m" + Date.now(), kind: "meeting", school: src.school, teacher: src.teacher, week: curW, date: iso(new Date()), ar,
+    visitId: src.id, visitType: walk ? (ar ? "جولة صفية" : "Walkthrough") : (ar ? "زيارة صفية" : "Class visit"), visitDate: src.date, subject: src.subject || t.subject || "",
+    visitScore: walk ? (() => { const r = Object.values(src.data.ratings).filter(x => x > 0); return r.length ? Math.round(100 * r.filter(x => x === 3).length / r.length) + "% of look-fors seen" : ""; })() : (sm && sm.mean != null ? sm.mean.toFixed(2) + "/4" + (sm.cells && sm.cells[2] ? " · " + sm.cells[2][1] : "") : ""),
+    strengths: walk ? (db.praise || "") : (db.strengths || ""), priorities: walk ? (db.next || "") : (db.priorities || ""),
+    startedAt: Date.now(), reflection: [REFLECT[L][0], REFLECT[L][4]], tipsAll: tips, tips: tips.slice(0, 3), actions: acts, actSel: acts.map((_, i) => i), support,
+    followUp: src.followUp || addDays(iso(new Date()), 14), sig: null, declined: false, done: {}, actionPlan: (src.tracker && src.tracker.p) || "" };
+  st.mpdf = null; st.msg = {}; st.view = "meeting"; save(); render(); window.scrollTo(0, 0);
+}
+function meetingTexts(M) {
+  const ar = M.ar; const acts = M.actSel.map(i => M.actions[i]).filter(Boolean);
+  return { acts, ar,
+    reflection: M.reflection.join(ar ? "؛ " : "; "), tips: M.tips.join(ar ? "؛ " : "; "),
+    actions: acts.map(a => `${a.text} (${ar ? "قبل" : "by"} ${ar ? a.due : nice(a.due)})`).join(ar ? "؛ " : "; "), support: M.support.join(ar ? "، " : ", ") };
+}
+function renderMeeting() {
+  const M = st.M; const t = teacherOf(M); const ar = M.ar; const L = ar ? "ar" : "en"; const m = st.msg;
+  const line = k => m[k] ? `<div class="status ${m[k + "Err"] ? "err" : "ok"}">${esc(m[k])}</div>` : "";
+  const chip = (act, v, on, extra = "") => `<button class="chip" data-act="${act}" data-v="${esc(v)}" aria-pressed="${on}"${extra}>${esc(v)}</button>`;
+  const head = `<div class="row" style="justify-content:space-between"><button class="chip" data-act="mclose">✕ Close</button><span class="small mut">${ar ? "المداولة الإشرافية" : "One-to-one meeting"}</span></div>
+  <h1${dir(t.name)}>🤝 ${esc(t.name)}</h1><p class="mut small">${esc(M.visitType)} · ${esc(ar ? M.visitDate : nice(M.visitDate))}${M.visitScore ? " · " + esc(M.visitScore) : ""} · ${esc(SCHOOLS[M.school].short)}</p>`;
+  if (M.step === 2) {
+    const tx = meetingTexts(M);
+    view.innerHTML = head + `<div class="card"><h2 style="margin-top:0">${ar ? "المحضر" : "Meeting record"}</h2>
+    ${!st.mpdf && !st.building && !st.pdfErr ? (setTimeout(() => buildMeetingPdf(M), 0), "") : ""}${st.mpdf ? `<div class="pages">${st.mpdf.previews.map((u, i) => `<img src="${u}" alt="Page ${i + 1}" data-act="msavepdf">`).join("")}</div><p class="small mut">Tap a page to open the PDF · ${(st.mpdf.blob.size / 1024).toFixed(0)} KB</p>` : `<p class="mut">Building the PDF…</p>`}</div>
+    <div class="card"><h2 style="margin-top:0">Save & send</h2>${emailField(M, t, "mem")}
+    <div class="btns"><button class="btn green" data-act="msend"${st.mpdf && !(M.done.tracker && M.done.email) ? "" : " disabled"}>${M.done.tracker && M.done.email ? "Saved & emailed ✓" : "Save to tracker + email the record"}</button></div>
+    <p class="small mut">Adds a row to the “One-to-One Meetings” tab, sets Message Type “Guidance” and the checklist item “Attends PD / training” for ${esc(M.week.slice(0, 3))}, then emails the signed record to the teacher.</p>${line("mtrack")}${line("memail")}
+    <div class="btns"><button class="btn wa" data-act="mwa"${st.mpdf ? "" : " disabled"}>WhatsApp</button><button class="btn alt" data-act="msavepdf"${st.mpdf ? "" : " disabled"}>Save PDF</button><button class="btn alt" data-act="mback">← Edit</button></div>${line("mwa")}</div>
+    <div class="btns"><button class="btn green" data-act="mdone">Done</button></div>`;
+    return;
+  }
+  const more = Object.keys(TIPS).map(th => TIPS[th][L]).flat().filter(x => !M.tipsAll.includes(x));
+  view.innerHTML = head + `<div class="card${ar ? " rtl" : ""}"><h2 style="margin-top:0">${ar ? "من الزيارة" : "From the visit"}</h2>
+    ${M.strengths ? `<p style="margin:4px 0"><b>${ar ? "نقاط القوة" : "Strengths"}:</b> ${esc(M.strengths)}</p>` : ""}${M.priorities ? `<p style="margin:4px 0"><b>${ar ? "أولويات التحسين" : "Priorities"}:</b> ${esc(M.priorities)}</p>` : ""}
+    <p class="small mut">${ar ? "كل شيء جاهز مسبقًا من الزيارة؛ المس فقط ما تريد تغييره." : "Everything is pre-filled from the visit; tap only what you want to change."}</p></div>
+  <div class="card${ar ? " rtl" : ""}"><h2 style="margin-top:0">${ar ? "تأمل المعلم واستجابته" : "Teacher's reflection"}</h2><div class="chips">${REFLECT[L].map(x => chip("mref", x, M.reflection.includes(x))).join("")}</div></div>
+  <div class="card${ar ? " rtl" : ""}"><h2 style="margin-top:0">${ar ? "التوصيات والإرشادات المقدمة" : "Tips & recommendations given"}</h2><div class="chips">${M.tipsAll.map(x => chip("mtip", x, M.tips.includes(x))).join("")}</div>
+    <details><summary class="small">${ar ? "توصيات أخرى" : "More tips"}</summary><div class="chips">${more.map(x => chip("mtip", x, M.tips.includes(x))).join("")}</div></details></div>
+  <div class="card${ar ? " rtl" : ""}"><h2 style="margin-top:0">${ar ? "الإجراءات المتفق عليها" : "Agreed actions"}</h2>${M.actions.length ? M.actions.map((a, i) => `<button class="chip" style="display:block;width:100%;text-align:start;margin:4px 0;white-space:normal;line-height:1.45" data-act="mact" data-i="${i}" aria-pressed="${M.actSel.includes(i)}">${esc(a.text)} <span class="small">· ${ar ? "قبل" : "by"} ${esc(ar ? a.due : nice(a.due))}</span></button>`).join("") : `<p class="small mut">${ar ? "تُضاف التوصيات المختارة كإجراءات." : "The selected tips are used as the actions."}</p>`}</div>
+  <div class="card${ar ? " rtl" : ""}"><h2 style="margin-top:0">${ar ? "الدعم المقدم" : "Support offered"}</h2><div class="chips">${SUPPORT[L].map(x => chip("msup", x, M.support.includes(x))).join("")}</div>
+    <label class="f">${ar ? "موعد المتابعة" : "Follow-up"}: <b>${esc(ar ? M.followUp : nice(M.followUp))}</b></label><div class="chips">${[7, 14, 21].map(n => `<button class="chip" data-act="mfu" data-v="${n}" aria-pressed="${M.followUp === addDays(M.date, n)}">${ar ? ["بعد أسبوع", "بعد أسبوعين", "بعد 3 أسابيع"][n / 7 - 1] : ["1 week", "2 weeks", "3 weeks"][n / 7 - 1]}</button>`).join("")}</div></div>
+  <div class="card"><h2 style="margin-top:0">${ar ? "توقيع المعلم" : "Teacher's signature"}</h2><p class="small mut">${ar ? "يوقّع المعلم بإصبعه هنا. توقيعك يُضاف تلقائيًا." : "The teacher signs here with a finger. Your signature is added automatically."}</p>
+    ${M.declined ? `<p class="status err">${ar ? "رفض المعلم التوقيع" : "Teacher declined to sign"} · ${new Date().toLocaleString()}</p>` : `<canvas id="sigpad" width="700" height="220" style="width:100%;height:160px;border:2px dashed var(--line);border-radius:12px;background:#fff;touch-action:none"></canvas>`}
+    <div class="row" style="gap:8px;margin-top:6px"><button class="chip" data-act="msigclear">${ar ? "مسح" : "Clear"}</button><button class="chip" data-act="mdecl" aria-pressed="${M.declined}">${ar ? "رفض المعلم التوقيع" : "Teacher declined to sign"}</button></div></div>
+  <div class="btns"><button class="btn green" data-act="mfinish">${ar ? "إنهاء المداولة وإعداد المحضر" : "Finish meeting → record"}</button></div>${line("mfin")}`;
+  setTimeout(initSigPad, 0);
+}
+function initSigPad() {
+  const c = document.getElementById("sigpad"); if (!c || !st.M) return; const g = c.getContext("2d");
+  g.lineWidth = 4; g.lineCap = "round"; g.lineJoin = "round"; g.strokeStyle = "#13262e";
+  if (st.M.sig) { const im = new Image(); im.onload = () => g.drawImage(im, 0, 0, c.width, c.height); im.src = st.M.sig; }
+  let drawing = false; const pos = e => { const r = c.getBoundingClientRect(); return [(e.clientX - r.left) * c.width / r.width, (e.clientY - r.top) * c.height / r.height]; };
+  c.onpointerdown = e => { drawing = true; c.setPointerCapture(e.pointerId); const [x, y] = pos(e); g.beginPath(); g.moveTo(x, y); };
+  c.onpointermove = e => { if (!drawing) return; const [x, y] = pos(e); g.lineTo(x, y); g.stroke(); };
+  c.onpointerup = c.onpointercancel = () => { if (!drawing) return; drawing = false; st.M.sig = c.toDataURL("image/png"); save(); };
+}
+async function buildMeetingPdf(M) {
+  if (st.building) return; st.mpdf = null; st.pdfErr = 0; st.building = true; render();
+  try {
+    const t = teacherOf(M); const tx = meetingTexts(M);
+    const r = await window.NabdReport.buildMeeting({ school: SCHOOLS[M.school], teacher: t, ar: M.ar, date: M.ar ? M.date : nice(M.date), week: M.week, subject: M.subject,
+      visit: `${M.visitType} · ${M.ar ? M.visitDate : nice(M.visitDate)}${M.visitScore ? " · " + M.visitScore : ""}`, time: `${new Date(M.startedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })} – ${new Date(M.endedAt || Date.now()).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })} (${M.duration || mins(M.startedAt)} min)`,
+      strengths: M.strengths, priorities: M.priorities, reflection: M.reflection, tips: M.tips, actions: tx.acts.map(a => ({ text: a.text, due: M.ar ? a.due : nice(a.due) })), support: M.support,
+      followUp: M.ar ? M.followUp : nice(M.followUp), sig: M.sig, declined: M.declined });
+    st.mpdf = { blob: r.blob, previews: r.pages.map(c => c.toDataURL("image/jpeg", .6)) };
+  } catch (e) { st.msg.mfin = "Couldn't build the PDF: " + e.message; st.msg.mfinErr = 1; st.pdfErr = 1; }
+  st.building = false; render();
+}
+function meetingEmail(M) {
+  const t = teacherOf(M); const tx = meetingTexts(M); const ar = M.ar;
+  const subject = ar ? `محضر المداولة الإشرافية – ${t.name} – ${M.date}` : `One-to-one meeting record – ${t.en || t.name} – ${nice(M.date)}`;
+  const li = a => a.map(x => `<li>${esc(x)}</li>`).join("");
+  const html = ar ? `<div dir="rtl" style="font-family:Arial,Tahoma,sans-serif;font-size:15px;color:#16262c"><p>الأستاذ الفاضل/ ${esc(t.name)}،</p><p>السلام عليكم ورحمة الله وبركاته،</p><p>شكرًا لكم على حضور المداولة الإشرافية التي عُقدت بتاريخ ${esc(M.date)} عقب ${esc(M.visitType)} بتاريخ ${esc(M.visitDate)}. نرفق لكم المحضر الموقّع، ويتضمن ما يلي:</p>
+    <p><b>التوصيات والإرشادات:</b></p><ul>${li(M.tips)}</ul><p><b>الإجراءات المتفق عليها:</b></p><ul>${li(tx.acts.map(a => `${a.text} (قبل ${a.due})`))}</ul><p><b>الدعم المقدم:</b> ${esc(tx.support)}</p><p><b>موعد المتابعة:</b> ${esc(M.followUp)}</p>
+    <p>نثق في قدرتكم على تحقيق ما اتُّفق عليه، ويسعدنا تقديم أي دعم تحتاجونه.</p><p>مع خالص التحية والتقدير،<br>${esc(OBS.ar)}</p></div>`
+    : `<div style="font-family:Arial,sans-serif;font-size:15px;color:#16262c"><p>Dear Mr. ${esc(t.en || t.name)},</p><p>Thank you for the one-to-one meeting on ${esc(nice(M.date))} following the ${esc(M.visitType.toLowerCase())} on ${esc(nice(M.visitDate))}. Please find attached the signed meeting record, which includes:</p>
+    <p><b>Tips and recommendations:</b></p><ul>${li(M.tips)}</ul><p><b>Agreed actions:</b></p><ul>${li(tx.acts.map(a => `${a.text} (by ${nice(a.due)})`))}</ul><p><b>Support offered:</b> ${esc(tx.support)}</p><p><b>Follow-up:</b> ${esc(nice(M.followUp))}</p>
+    <p>I am confident you will achieve what we agreed, and support is available whenever you need it.</p><p>Best regards,<br>${esc(OBS.name)}<br>${esc(OBS.role)}<br>${esc(SCHOOLS[M.school].name)}</p></div>`;
+  return { subject, html, wa: ar ? `الأستاذ الفاضل/ ${t.name}، مرفق محضر المداولة الإشرافية بتاريخ ${M.date}. الإجراءات المتفق عليها: ${tx.actions}. موعد المتابعة: ${M.followUp}. مع التحية، ${OBS.ar}` : `Dear Mr. ${t.en || t.name}, please find attached the one-to-one meeting record from ${nice(M.date)}. Agreed actions: ${tx.actions}. Follow-up: ${nice(M.followUp)}. Regards, ${OBS.name}` };
+}
+async function saveMeeting(M, via) {
+  const t = teacherOf(M); const tx = meetingTexts(M);
+  const d = st.data[M.school]; let ap = M.actionPlan;
+  if (!ap && d && d.opts) { const th = (meetingThemes(st.visits.find(v => v.id === M.visitId) || { toolId: "", data: { ratings: {} } })[0]) || ""; ap = th && THEMES[th] ? pickFrom(d.opts.p, THEMES[th].action) : ""; }
+  const row = [M.date, M.week, M.teacher, M.subject, `${M.visitType} ${M.visitDate}${M.visitScore ? " · " + M.visitScore : ""}`, new Date(M.startedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }), new Date(M.endedAt || Date.now()).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }), M.duration || mins(M.startedAt),
+    tx.reflection, tx.tips, tx.actions, tx.support, M.followUp, M.declined ? "Declined to sign" : (M.sig ? "Signed" : "Not signed"), via || "", OBS.name];
+  const meeting = JSON.parse(JSON.stringify(M)); if (meeting.sig && meeting.sig.length > 30000) meeting.sig = "";
+  const r = await api("writeMeeting", { school: M.school, week: M.week, teacher: M.teacher, row, actionPlan: ap || "", meeting });
+  return r.done || [];
 }
 
 /* ---------- report / pdf ---------- */
@@ -894,6 +1036,32 @@ view.addEventListener("click", async e => {
       const value = a === "pdyn" ? (cur === "Yes" ? "No" : "Yes") : Math.max(0, (parseInt(cur, 10) || 0) + +b.dataset.v);
       r.cells[ci(col) - 1] = String(value); render(); const res = await pdSave(k, [{ teacher: st.PDT, col, value }]); st.msg.pd = "Saved to the PD Tracker."; st.msg.pdErr = 0; render(); }
     else if (a === "notice") newNotice(b.dataset.t, b.dataset.type);
+    else if (a === "meet") { const src = b.dataset.id ? st.visits.find(x => x.id === b.dataset.id) : (st.view === "walk" ? st.W : st.V); if (src) newMeeting(JSON.parse(JSON.stringify(src))); }
+    else if (a === "mclose") { st.M = null; st.view = "home"; st.msg = {}; save(); render(); }
+    else if (a === "mref" || a === "mtip" || a === "msup") { const M = st.M; const arr = a === "mref" ? M.reflection : a === "mtip" ? M.tips : M.support; const v = b.dataset.v; const i = arr.indexOf(v); i < 0 ? arr.push(v) : arr.splice(i, 1); save(); render(); }
+    else if (a === "mact") { const M = st.M; const i = +b.dataset.i; const k = M.actSel.indexOf(i); k < 0 ? M.actSel.push(i) : M.actSel.splice(k, 1); M.actSel.sort(); save(); render(); }
+    else if (a === "mfu") { st.M.followUp = addDays(st.M.date, +b.dataset.v); save(); render(); }
+    else if (a === "msigclear") { st.M.sig = null; st.M.declined = false; save(); render(); }
+    else if (a === "mdecl") { st.M.declined = !st.M.declined; if (st.M.declined) st.M.sig = null; save(); render(); }
+    else if (a === "mfinish") { const M = st.M;
+      if (!M.sig && !M.declined) { st.msg.mfin = M.ar ? "اطلب من المعلم التوقيع، أو اختر «رفض المعلم التوقيع»." : "Ask the teacher to sign, or tap “Teacher declined to sign”."; st.msg.mfinErr = 1; render(); return; }
+      if (!M.actSel.length && !M.actions.length) { M.actions = M.tips.slice(0, 2).map((x, i) => ({ text: x, due: addDays(M.date, [14, 21][i]) })); M.actSel = M.actions.map((_, i) => i); }
+      M.endedAt = Date.now(); M.duration = mins(M.startedAt); M.step = 2; st.mpdf = null; st.pdfErr = 0; st.msg = {}; save(); render(); window.scrollTo(0, 0); }
+    else if (a === "mback") { st.M.step = 1; st.mpdf = null; render(); }
+    else if (a === "msavepdf") { if (st.mpdf) { const u = URL.createObjectURL(st.mpdf.blob); const x = document.createElement("a"); x.href = u; x.download = `One-to-one_${(teacherOf(st.M).en || st.M.teacher).replace(/[^\w؀-ۿ]+/g, "_")}_${st.M.date}.pdf`; x.click(); setTimeout(() => URL.revokeObjectURL(u), 4000); } }
+    else if (a === "msend") { const M = st.M; const inp = $("#mem"); if (inp) await saveEmail(inp.dataset.k, inp.value);
+      const to = (st.emails[M.school + "|" + M.teacher] || "").trim(); if (!/^\S+@\S+\.\S+$/.test(to)) throw new Error("Choose the teacher's email first.");
+      b.disabled = true;
+      if (!M.done.tracker) { st.msg.mtrack = "Writing to the tracker…"; st.msg.mtrackErr = 0; render();
+        try { const done = await saveMeeting(M, "Email"); M.done.tracker = true; save(); st.msg.mtrack = "Tracker: " + done.join(" · "); loadVisits(); }
+        catch (x) { st.msg.mtrack = /Unknown action/i.test(errText(x)) ? "Update the Apps Script to the new version first (see the update steps)." : errText(x); st.msg.mtrackErr = 1; render(); return; } }
+      if (!M.done.email) { const e = meetingEmail(M); st.msg.memail = "Sending…"; render();
+        await api("sendEmail", { to, subject: e.subject, html: e.html, pdf: await b64(st.mpdf.blob), filename: `One-to-one_${(teacherOf(M).en || M.teacher).replace(/[^\w؀-ۿ]+/g, "_")}_${M.date}.pdf` }); M.done.email = true; save(); st.msg.memail = "Emailed to " + to + " with the signed record."; }
+      render(); }
+    else if (a === "mwa") { const M = st.M; const t = teacherOf(M); const e = meetingEmail(M); const u = URL.createObjectURL(st.mpdf.blob); const x = document.createElement("a"); x.href = u; x.download = `One-to-one_${M.date}.pdf`; x.click();
+      window.open("https://wa.me/" + (waNumber(t.mobile) || "") + "?text=" + encodeURIComponent(e.wa), "_blank"); st.msg.mwa = "PDF saved; attach it in the WhatsApp chat."; st.msg.mwaErr = 0;
+      if (!M.done.tracker) { try { await saveMeeting(M, "WhatsApp"); M.done.tracker = true; save(); st.msg.mtrack = "Saved to the tracker."; loadVisits(); } catch (x2) { } } render(); }
+    else if (a === "mdone") { st.M = null; st.mpdf = null; st.msg = {}; st.view = "home"; save(); render(); }
     else if (a === "pdteach2") { st.view = "pd"; st.PDT = b.dataset.t; st.PDA = null; render(); window.scrollTo(0, 0); }
     else if (a === "gohist") { st.view = "history"; render(); window.scrollTo(0, 0); }
     else if (a === "nclose") { const back = st.N && st.N.back; st.N = null; st.msg = {}; st.view = back === "visit" || back === "walk" ? back : (st.teacher ? "profile" : "home"); render(); }
@@ -942,16 +1110,16 @@ view.addEventListener("click", async e => {
       if (v.toolId !== "walk" && st.data[v.school] && pdRow(st.data[v.school], v.teacher)) { try { await pdSave(v.school, [{ teacher: v.teacher, col: "S", value: "Yes" }]); } catch (x) { } } } }
     else if (a === "savecfg") { st.cfg = { url: $("#cu").value.trim(), pin: $("#cp").value.trim() }; try { localStorage.setItem("nabd.cfg", JSON.stringify(st.cfg)); } catch (x) { } st.msg.cfg = "Testing\u2026"; st.msg.cfgErr = 0; render(); await api("ping"); st.msg = {}; st.view = "home"; boot(); }
     else if (a === "install") { if (st.bip) { st.bip.prompt(); st.bip = null; render(); } }
-    else if (a === "hopen") { const v = st.visits.find(x => x.id === b.dataset.id); if (v) { const c = JSON.parse(JSON.stringify(v)); st.school = c.school; if (c.toolId === "walk") { c.step = 1; st.W = c; st.view = "walk"; } else { c.step = 3; st.V = c; st.view = "visit"; } st.pdf = null; st.pdfErr = 0; st.msg = {}; render(); } }
+    else if (a === "hopen") { const v = st.visits.find(x => x.id === b.dataset.id); if (v) { const c = JSON.parse(JSON.stringify(v)); st.school = c.school; if (c.kind === "meeting") { c.step = 2; st.M = c; st.mpdf = null; st.pdfErr = 0; st.msg = {}; st.view = "meeting"; render(); return; } if (c.toolId === "walk") { c.step = 1; st.W = c; st.view = "walk"; } else { c.step = 3; st.V = c; st.view = "visit"; } st.pdf = null; st.pdfErr = 0; st.msg = {}; render(); } }
   } catch (x) {
-    const k = a === "tracker" ? "tracker" : a === "email" || a === "allsend" ? "email" : a === "plan" ? "plan" : a === "savecfg" ? "cfg" : a === "nsend" ? "nemail" : a === "swsave" ? "sw" : a === "swmsg" ? "swm" : /^pd/.test(a) ? "pd" : "wa";
+    const k = a === "tracker" ? "tracker" : a === "email" || a === "allsend" ? "email" : a === "plan" ? "plan" : a === "savecfg" ? "cfg" : a === "nsend" ? "nemail" : a === "msend" ? "memail" : a === "swsave" ? "sw" : a === "swmsg" ? "swm" : /^pd/.test(a) ? "pd" : "wa";
     st.msg[k] = errText(x); st.msg[k + "Err"] = 1; render();
   }
 });
 function renderHistory() {
   const list = st.visits.slice().sort((a, b) => b.savedAt - a.savedAt);
   view.innerHTML = `<h1>Visit history</h1><p class="mut small">Both schools · saved when you update the tracker. Tap one to reopen its report and send it again.</p>
-  <div class="card">${list.length ? list.map(v => `<div class="item" data-act="hopen" data-id="${esc(v.id)}"><div><b${dir(v.teacher)}>${esc(v.teacher)}</b><div class="small mut">${esc(SCHOOLS[v.school] ? SCHOOLS[v.school].short : "")} · ${esc(v.toolId === "walk" ? "Walkthrough" : v.toolLabel || "Class visit")}</div></div><div style="text-align:right"><span class="tag">${esc(nice(v.date))}</span><div class="small mut">${v.done && v.done.email ? "emailed" : ""}</div></div></div>`).join("") : `<p class="empty">No visits saved yet. Finish a class visit or walkthrough and it appears here.</p>`}</div>`;
+  <div class="card">${list.length ? list.map(v => `<div class="item" data-act="hopen" data-id="${esc(v.id)}"><div><b${dir(v.teacher)}>${esc(v.teacher)}</b><div class="small mut">${esc(SCHOOLS[v.school] ? SCHOOLS[v.school].short : "")} · ${esc(v.kind === "meeting" ? "One-to-one meeting" : v.toolId === "walk" ? "Walkthrough" : v.toolLabel || "Class visit")}</div></div><div style="text-align:right"><span class="tag">${esc(nice(v.date))}</span><div class="small mut">${v.done && v.done.email ? "emailed" : ""}</div></div></div>`).join("") : `<p class="empty">No visits saved yet. Finish a class visit or walkthrough and it appears here.</p>`}</div>`;
 }
 
 /* ---------- settings ---------- */
@@ -970,9 +1138,10 @@ if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catc
 
 /* ---------- boot ---------- */
 function boot() {
-  try { st.V = JSON.parse(localStorage.getItem("nabd.V") || "null"); st.W = JSON.parse(localStorage.getItem("nabd.W") || "null"); } catch (e) { }
+  try { st.V = JSON.parse(localStorage.getItem("nabd.V") || "null"); st.W = JSON.parse(localStorage.getItem("nabd.W") || "null"); st.M = JSON.parse(localStorage.getItem("nabd.M") || "null"); } catch (e) { }
   if (!ready()) { render(); return; }
   if (st.V) st.school = st.V.school;
+  if (st.M && !(st.M.done && st.M.done.tracker && st.M.done.email)) { st.school = st.M.school; st.view = "meeting"; }
   loadSchool(st.school); loadVisits();
   api("signature").then(r => { window.NABD_SIGN = r.src; }).catch(() => { });
   const other = st.school === "amjad" ? "nahda" : "amjad"; setTimeout(() => loadSchool(other), 1200);
