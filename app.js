@@ -63,9 +63,11 @@ async function loadSchool(k) {
     const classera = cl.filter(r => r[0] && r[1]).map(r => ({ week: r[0], teacher: r[1], periods: num(r[3]), preps: num(r[4]) }));
     const vlog = log.filter(r => r[0]).map(r => ({ date: r[0], week: r[1], teacher: r[2], subject: r[3], type: r[4], tool: r[5], score: r[6], score5: r[7], strength: r[8], area: r[9], action: r[10], follow: r[11], sent: r[12] }));
     const tt = (R.timetable || []).filter(r => r[0] && r[2]).map(r => ({ teacher: r[0], day: r[2], period: String(r[3]), time: r[4] || "", subject: r[5] || "", cls: r[6] || "" }));
-    st.data[k] = { loading: false, teachers, weeks, weekMap, rows, current: cur && cur.code, classera, vlog, tt, emailList, pd: R.pd || null, tom: R.tom || [],
+    st.data[k] = { loading: false, teachers, weeks, weekMap, rows, current: cur && cur.code, classera, vlog, tt, emailList, pd: R.pd || null, tom: R.tom || [], ranks: (R.extra || {}).ranks || null, badges: (R.extra || {}).badges || {}, coords: (R.extra || {}).coords || {}, recips: (R.extra || {}).recips || "", me: (R.extra || {}).me || "",
       opts: { s: opt.map(r => r[0]).filter(Boolean), a: opt.map(r => r[1]).filter(Boolean), p: opt.map(r => r[2]).filter(Boolean) }, at: new Date() };
     if (!st.period[k] && cur) st.period[k] = { month: cur.month, week: "all" };
+    if ((R.extra || {}).results) { st.results = st.results || {}; st.results[k] = R.extra.results; }
+    loadPlan(k);
   } catch (e) { st.data[k] = { loading: false, error: errText(e) }; }
   render();
 }
@@ -93,11 +95,12 @@ function monthVisits(d, name, month) {
 /* ---------- views ---------- */
 function header() {
   document.querySelectorAll(".seg button").forEach(b => b.setAttribute("aria-pressed", b.dataset.school === st.school));
-  const tab = st.view === "profile" ? "teachers" : st.view;
+  const tab = ({ profile: "teachers", rank: "teachers", pd: "more", reports: "more", coords: "more", history: "more", settings: "more" })[st.view] || st.view;
   document.querySelectorAll(".tabs button").forEach(b => b.dataset.v === tab ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current"));
   document.documentElement.style.setProperty("--acc", SCHOOLS[st.school].acc);
 }
-function render() {
+function render() { renderCore(); try { afterRender(); } catch (e) { console.error(e); } }
+function renderCore() {
   header();
   if (st.view === "settings" || !ready()) return renderSettings();
   const d = st.data[st.school];
@@ -109,6 +112,11 @@ function render() {
   if (st.view === "notice" && st.N) { if (st.data[st.N.school] && st.data[st.N.school].weeks) return renderNotice(); }
   if (!d || d.loading && !d.teachers) { view.innerHTML = `<div class="loading">Reading the ${esc(SCHOOLS[st.school].short)} tracker…</div>`; return; }
   if (d.error) { view.innerHTML = `<div class="card"><h2>Couldn't read the tracker</h2><p class="status err">${esc(d.error)}</p><button class="btn" data-act="reload">Try again</button></div>`; return; }
+  if (st.view === "now") return renderNow();
+  if (st.view === "more") return renderMore();
+  if (st.view === "reports") return renderReports(d);
+  if (st.view === "coords") return renderCoords(d);
+  if (st.view === "rank" && st.teacher) return renderRank(d);
   if (st.view === "teachers") return renderTeachers(d);
   if (st.view === "sweep") return renderSweep(d);
   if (st.view === "pd") return renderPD(d);
@@ -263,7 +271,7 @@ function newVisit(name) {
 }
 function tool(V) { return TOOLS[V.toolId]; }
 function summary(V) {
-  const T = V.toolId === "walk" ? WALK_TOOL : tool(V); const r = V.data.ratings;
+  const T = V.toolId === "walk" ? walkTool(V) : tool(V); const r = V.data.ratings;
   if (T.kind === "rubric") {
     const vals = T.items.map(i => r[i.n]).filter(x => x > 0); const pts = vals.reduce((a, b) => a + b, 0); const mean = vals.length ? pts / vals.length : null;
     const s5 = mean == null ? null : Math.max(1, Math.min(5, Math.round(1 + (mean - 1) * 4 / 3))); const N = T.items.length;
@@ -360,7 +368,7 @@ function emailField(V, t, id) {
   <datalist id="${id}-list">${list.map(x => `<option value="${esc(x)}">`).join("")}</datalist>${em ? "" : `<p class="small mut">Not matched yet: pick this teacher's address once and Nabd remembers it.</p>`}`;
 }
 function finishPanel(V, t, kind) {
-  const m = st.msg; const T = V.toolId === "walk" ? WALK_TOOL : tool(V);
+  const m = st.msg; const T = V.toolId === "walk" ? walkTool(V) : tool(V);
   const line = (k) => m[k] ? `<div class="status ${m[k + "Err"] ? "err" : "ok"}">${esc(m[k])}</div>` : "";
   const db = V.data.debrief || {}; const ar = /arab/i.test(t.lang || "");
   return `<div class="card"><h2 style="margin-top:0">Report</h2>
@@ -409,11 +417,48 @@ const WALK_TXT = {
   U: { en: ["the teacher was punctual and present for the lesson", "be present in class on time for every period"],
        ar: ["الانضباط والحضور في الموعد", "الحضور إلى الحصة في موعدها في جميع الحصص"] }
 };
+/* Themed walkthroughs: [key, checklist column or null, title EN, title AR, [strength EN, next step EN], [strength AR, next step AR]] */
+const WALK_THEMES = {
+  general: { en: "General look-fors", ar: "مؤشرات عامة" },
+  notebooks: { en: "Notebooks & marking", ar: "الدفاتر والتصحيح", items: [
+    ["nb1", null, "Notebooks complete and organised", "دفاتر الطلاب مكتملة ومنظمة", ["students' notebooks were complete and well organised", "check that every student's notebook is complete and organised"], ["اكتمال دفاتر الطلاب وتنظيمها", "متابعة اكتمال دفاتر جميع الطلاب وتنظيمها"]],
+    ["nb2", "S", "Written work corrected regularly", "تصحيح أعمال الطلاب الكتابية بانتظام", ["students' written work was corrected regularly", "correct students' written work regularly and date the corrections"], ["انتظام تصحيح الأعمال الكتابية", "تصحيح الأعمال الكتابية للطلاب بانتظام مع تأريخ التصحيح"]],
+    ["nb3", "Q", "Feedback tells students how to improve", "التغذية الراجعة توضح للطالب كيف يتحسن", ["written feedback told students how to improve", "write short, specific feedback that tells each student the next step"], ["وضوح التغذية الراجعة المكتوبة وتوجيهها للتحسن", "كتابة تغذية راجعة قصيرة ومحددة توضح للطالب خطوته التالية"]],
+    ["nb4", null, "Students respond to feedback", "الطلاب يستجيبون للتغذية الراجعة", ["students acted on the feedback they received", "give students time in class to respond to and correct their work"], ["استجابة الطلاب للتغذية الراجعة", "منح الطلاب وقتًا داخل الحصة لتصحيح أعمالهم بناءً على التغذية الراجعة"]],
+    ["nb5", "X", "Marking follows school policy", "التصحيح وفق سياسة المدرسة", ["marking followed the school policy", "apply the school's marking policy and symbols consistently"], ["الالتزام بسياسة التصحيح", "تطبيق سياسة التصحيح ورموزها المعتمدة بثبات"]]] },
+  environment: { en: "Classroom environment", ar: "البيئة الصفية", items: [
+    ["N", "N", "Positive, respectful climate", "مناخ إيجابي يسوده الاحترام", ["the classroom climate was positive and respectful", "build a more positive climate in which every student feels safe to take part"], ["إيجابية المناخ الصفي", "تعزيز مناخ صفي إيجابي يشعر فيه كل طالب بالأمان للمشاركة"]],
+    ["O", "O", "Behaviour managed", "إدارة السلوك", ["student behaviour was well managed", "apply clear routines and consistent behaviour expectations"], ["إدارة سلوك الطلاب بفاعلية", "تطبيق إجراءات صفية واضحة وتوقعات سلوكية ثابتة"]],
+    ["G", "G", "Objective & success criteria displayed", "عرض الهدف ومعايير النجاح", ["the learning objective was displayed and shared", "display the objective and success criteria for every lesson"], ["عرض هدف التعلم ومعايير النجاح", "عرض هدف التعلم ومعايير النجاح في كل حصة"]],
+    ["en4", null, "Displays show current learning and student work", "الوسائل المعروضة تعكس التعلم الحالي وأعمال الطلاب", ["displays showed current learning and student work", "refresh the wall displays with current learning and student work"], ["حداثة الوسائل المعروضة وأعمال الطلاب", "تحديث اللوحات الصفية بما يعكس التعلم الحالي وأعمال الطلاب"]],
+    ["en5", null, "Clean, safe and organised room", "فصل نظيف وآمن ومنظم", ["the room was clean, safe and well organised", "keep the room clean, safe and organised for learning"], ["نظافة الفصل وتنظيمه وسلامته", "المحافظة على نظافة الفصل وتنظيمه وسلامته"]]] },
+  classera: { en: "Classera use", ar: "استخدام كلاسيرا", items: [
+    ["ca1", "F", "Lesson prepared on Classera", "تحضير الدرس على كلاسيرا", ["the lesson was prepared on Classera", "prepare every lesson on Classera before teaching it"], ["تحضير الدرس على كلاسيرا", "تحضير جميع الدروس على كلاسيرا قبل تنفيذها"]],
+    ["ca2", null, "Resources and assignments uploaded", "رفع المصادر والواجبات", ["resources and assignments were uploaded", "upload the lesson resources and assignments to Classera"], ["رفع المصادر والواجبات على المنصة", "رفع مصادر الدرس والواجبات على كلاسيرا"]],
+    ["ca3", "R", "Grades entered on Classera", "رصد الدرجات على كلاسيرا", ["grades were entered on Classera on time", "enter grades on Classera on time after each assessment"], ["رصد الدرجات في وقتها", "رصد الدرجات على كلاسيرا في وقتها بعد كل تقييم"]],
+    ["ca4", "K", "Technology used in the lesson", "توظيف التقنية في الحصة", ["technology was used well in the lesson", "use Classera or another digital tool for one task in each lesson"], ["توظيف التقنية في الحصة", "توظيف كلاسيرا أو أداة رقمية في مهمة واحدة على الأقل في كل حصة"]],
+    ["ca5", null, "Attendance recorded on time", "رصد الحضور في الوقت", ["attendance was recorded on time", "record attendance on Classera in the first minutes of the lesson"], ["رصد الحضور في وقته", "رصد الحضور على كلاسيرا في الدقائق الأولى من الحصة"]]] },
+  fourm: { en: "4M philosophy", ar: "فلسفة 4M", items: [
+    ["m1", "L", "Teacher – how does he teach?", "المعلم – كيف يعلّم؟", ["clear teaching, modelling and questioning", "model the skill step by step and use questions that check understanding"], ["وضوح الشرح والنمذجة والأسئلة", "نمذجة المهارة خطوة بخطوة وطرح أسئلة تتحقق من الفهم"]],
+    ["m2", "I", "Learner – how does he learn?", "المتعلم – كيف يتعلم؟", ["students were actively learning and showed progress", "plan a task in which every student practises and shows progress"], ["تعلم الطلاب النشط وتقدمهم", "تخطيط مهمة يمارس فيها كل طالب التعلم ويُظهر تقدمه"]],
+    ["m3", "G", "Curriculum – how is it activated?", "المقرر – كيف يُفعَّل؟", ["the lesson objectives and content were delivered as planned", "link each activity to the lesson objective and the curriculum outcome"], ["تفعيل أهداف المقرر ومحتواه", "ربط كل نشاط بهدف الدرس وناتج التعلم في المقرر"]],
+    ["m4", "J", "Missing learning – how is the gap closed?", "المفقود التعليمي – كيف يُسد؟", ["learning gaps were identified and supported", "identify the gap from a quick check and give targeted support to those students"], ["تحديد الفاقد التعليمي ومعالجته", "تحديد الفاقد من خلال تحقق سريع وتقديم دعم موجّه للطلاب المحتاجين"]]] }
+};
+function walkItems(W) {
+  const th = WALK_THEMES[(W && W.theme) || "general"];
+  if (!th || !th.items) return TOOLS.walk.map(([c, t]) => ({ k: c, col: c, title: t, txt: WALK_TXT[c] || { en: [t, t], ar: [t, t] } }));
+  return th.items.map(x => ({ k: x[0], col: x[1], title: x[2], titleAr: x[3], txt: { en: x[4], ar: x[5] } }));
+}
+function walkTool(W) {
+  const th = WALK_THEMES[(W && W.theme) || "general"] || WALK_THEMES.general;
+  return Object.assign({}, WALK_TOOL, { title: th.items ? "Learning Walkthrough – " + th.en : WALK_TOOL.title, label: th.items ? "Walkthrough · " + th.en : WALK_TOOL.label, groups: [{ name: th.en, items: walkItems(W).map(i => ({ k: i.k, title: i.title, look: i.titleAr || "" })) }] });
+}
 const joinList = (a, ar) => a.length < 2 ? (a[0] || "") : a.slice(0, -1).join(ar ? "، " : ", ") + (ar ? " و" : " and ") + a[a.length - 1];
 function walkTexts(W, force) {
   const t = teacherOf(W); const ar = /arab/i.test(t.lang || ""); const r = W.data.ratings; const db = W.data.debrief = W.data.debrief || {};
-  const yes = TOOLS.walk.filter(([c]) => r[c] === 3 && c !== "U" && c !== "H").map(([c]) => WALK_TXT[c][ar ? "ar" : "en"][0]).slice(0, 3);
-  const part = TOOLS.walk.filter(([c]) => r[c] === 2 || r[c] === 1).sort((a, b) => r[a[0]] - r[b[0]]).map(([c]) => WALK_TXT[c][ar ? "ar" : "en"][1]);
+  const WI = walkItems(W);
+  const yes = WI.filter(i => r[i.k] === 3 && i.k !== "U" && i.k !== "H").map(i => i.txt[ar ? "ar" : "en"][0]).slice(0, 3);
+  const part = WI.filter(i => r[i.k] === 2 || r[i.k] === 1).sort((a, b) => r[a.k] - r[b.k]).map(i => i.txt[ar ? "ar" : "en"][1]);
   if (force || !db.praise) db.praise = yes.length ? (ar ? "لوحظ " : "") + joinList(yes, ar) + "." : (ar ? "التزام المعلم بالحضور وأداء الحصة." : "commitment to teaching the lesson as planned.");
   if (force || !db.next) db.next = part.length ? part[0] + "." : (ar ? "الاستمرار في هذا المستوى ومشاركة الممارسات المتميزة مع الزملاء." : "keep up this standard and share your practice with colleagues.");
   const cls = [W.grade, W.subject].filter(Boolean).join(" · ");
@@ -432,12 +477,13 @@ function renderWalk() {
   const W = st.W; const d = st.data[W.school]; const t = teacherOf(W);
   const head = `<div class="row" style="justify-content:space-between"><button class="chip" data-act="wcancel">✕ Close</button><span class="small mut">Walkthrough</span></div><h1${dir(t.name)}>${esc(t.name)}</h1><p class="mut small">${esc(t.subject || "")} · ${esc(SCHOOLS[W.school].short)}</p>`;
   if (W.step === 1) { view.innerHTML = head + finishPanel(W, t, "walk"); return; }
-  const n = TOOLS.walk.filter(([c]) => W.data.ratings[c] != null).length;
+  const WI = walkItems(W), WT = walkTool(W); const n = WI.filter(i => W.data.ratings[i.k] != null).length;
+  const themeCard = `<div class="card"><label class="f" style="margin-top:0">Walkthrough focus</label><div class="chips">${Object.entries(WALK_THEMES).map(([k, x]) => `<button class="chip" data-act="wtheme" data-v="${k}" aria-pressed="${(W.theme || "general") === k}">${esc(x.en)} · ${esc(x.ar)}</button>`).join("")}</div></div>`;
   view.innerHTML = head + `<div class="status" id="timer">\u23f1 In the room for ${mins(W.startedAt)} min \u00b7 started ${new Date(W.startedAt || Date.now()).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</div>
-  <div class="card">${sessionPicker(W)}<details><summary class="small">Week, date and class${W.grade ? " · " + esc(W.grade) : ""} · ${esc(W.week.slice(0, 3))}</summary><div class="sel" style="grid-template-columns:1fr 1fr"><div><label class="f" for="wwk">Tracker week</label><select id="wwk" data-bind="week">${d.weeks.map(w => `<option${w.code === W.week ? " selected" : ""}>${esc(w.code)}</option>`).join("")}</select></div>${fld(W, "date", "Date", "date")}${fld(W, "grade", "Class", "text", (t.classes || "").split(",")[0])}${fld(W, "extra.minutes", "Minutes in room (auto if empty)", "number")}</div></details></div>
-  <div class="card"><h2 style="margin-top:0">Look-fors <span class="small mut">${n}/${TOOLS.walk.length}</span></h2><p class="small mut">Tap Yes, Partly or No. Skip anything you didn't see. Nabd writes the feedback and the email for you.</p>
+  <div class="card">${sessionPicker(W)}<details><summary class="small">Week, date and class${W.grade ? " · " + esc(W.grade) : ""} · ${esc(W.week.slice(0, 3))}</summary><div class="sel" style="grid-template-columns:1fr 1fr"><div><label class="f" for="wwk">Tracker week</label><select id="wwk" data-bind="week">${d.weeks.map(w => `<option${w.code === W.week ? " selected" : ""}>${esc(w.code)}</option>`).join("")}</select></div>${fld(W, "date", "Date", "date")}${fld(W, "grade", "Class", "text", (t.classes || "").split(",")[0])}${fld(W, "extra.minutes", "Minutes in room (auto if empty)", "number")}</div></details></div>${themeCard}
+  <div class="card"><h2 style="margin-top:0">${esc((WALK_THEMES[W.theme || "general"] || WALK_THEMES.general).en)} <span class="small mut">${n}/${WI.length}</span></h2><p class="small mut">Tap Yes, Partly or No. Skip anything you didn't see. Nabd writes the feedback and the email for you.</p>
   <div class="row" style="margin-bottom:6px"><button class="chip" data-act="wallyes">Mark the rest Yes</button></div>
-  ${WALK_TOOL.groups[0].items.map(it => `<div class="ind"><h3>${esc(it.title)}</h3>${scaleBtns(WALK_TOOL, it.k, W.data.ratings[it.k])}</div>`).join("")}</div>
+  ${WT.groups[0].items.map(it => `<div class="ind"><h3>${esc(it.title)}</h3>${scaleBtns(WT, it.k, W.data.ratings[it.k])}</div>`).join("")}</div>
   <div class="btns"><button class="btn" data-act="wnext">Review & send</button></div>`;
 }
 
@@ -659,7 +705,7 @@ const WALK_THEME = { G: "objectives", H: "planning", I: "engagement", J: "differ
 const addDays = (isoD, n) => iso(new Date(new Date((isoD || iso(new Date())) + "T12:00:00").getTime() + n * 864e5));
 function meetingThemes(src) {
   const out = [];
-  if (src.toolId === "walk") TOOLS.walk.filter(([c]) => src.data.ratings[c] != null && src.data.ratings[c] < 3).sort((a, b) => src.data.ratings[a[0]] - src.data.ratings[b[0]]).forEach(([c]) => { const th = WALK_THEME[c]; if (th && !out.includes(th)) out.push(th); });
+  if (src.toolId === "walk") walkItems(src).filter(i => i.col && src.data.ratings[i.k] != null && src.data.ratings[i.k] < 3).sort((a, b) => src.data.ratings[a.k] - src.data.ratings[b.k]).forEach(i => { const th = WALK_THEME[i.col]; if (th && !out.includes(th)) out.push(th); });
   else { const T = tool(src); const map = THEME_OF[src.toolId] || {}; if (T && T.items) T.items.filter(i => src.data.ratings[i.n] > 0).sort((a, b) => src.data.ratings[a.n] - src.data.ratings[b.n]).forEach(i => { const th = map[i.n]; if (th && !out.includes(th) && src.data.ratings[i.n] < 4) out.push(th); }); }
   return out;
 }
@@ -769,7 +815,7 @@ async function saveMeeting(M, via) {
 
 /* ---------- report / pdf ---------- */
 function reportModel(V) {
-  const t = teacherOf(V); const S = SCHOOLS[V.school]; const T = V.toolId === "walk" ? WALK_TOOL : tool(V);
+  const t = teacherOf(V); const S = SCHOOLS[V.school]; const T = V.toolId === "walk" ? walkTool(V) : tool(V);
   const extra = T.extraFields ? T.extraFields.map(([k, l]) => [l, V.extra[k]]).filter(x => x[1]) : (V.toolId === "walk" ? [["Minutes in room", V.extra.minutes]] : (V.extra.duration ? [["Observation duration", V.extra.duration]] : []));
   return { school: S, teacher: t, tool: T, title: V.toolId === "walk" ? "Walkthrough Report" : "Classroom Visit Report", subject: V.subject || t.subject, grade: V.grade, dateText: nice(V.date), period: V.period, week: V.week, topic: V.topic, extra,
     data: V.data, summary: summary(V), followUpText: V.followUp ? nice(V.followUp) : "", plan: V.plan };
@@ -904,8 +950,8 @@ async function makePlan(quiet) {
 const COLS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 const ckVal = (T, v) => (T.kind === "rubric" || T.id === "walk") ? (v >= 3 ? "Yes" : v === 2 ? "To some extent" : v === 1 ? "No" : null) : (v >= 2 ? "Yes" : v === 1 ? "To some extent" : null);
 async function updateTracker(V) {
-  const T = V.toolId === "walk" ? WALK_TOOL : tool(V); const sm = summary(V);
-  const map = V.toolId === "walk" ? Object.fromEntries(TOOLS.walk.map(([c]) => [c, c])) : T.checklist;
+  const T = V.toolId === "walk" ? walkTool(V) : tool(V); const sm = summary(V);
+  const map = V.toolId === "walk" ? Object.fromEntries(walkItems(V).filter(i => i.col).map(i => [i.col, i.k])) : T.checklist;
   const checklist = {}; Object.entries(map).forEach(([col, k]) => { const v = ckVal(T, V.data.ratings[k]); if (v) checklist[col] = v; });
   const visit = JSON.parse(JSON.stringify(V)); visit.toolLabel = T.label || T.title; visit.planGoal = V.plan ? V.plan.goal : "";
   const log = [V.date, V.week, V.teacher, V.subject || teacherOf(V).subject || "", V.toolId === "walk" ? "Walkthrough" : "Class visit", T.label || T.title, sm.text, sm.s5 == null ? "" : sm.s5, V.tracker ? V.tracker.s : "", V.tracker ? V.tracker.a : "", V.toolId === "walk" ? (V.data.debrief.next || "") : ((V.plan && V.plan.goal) || (V.tracker && V.tracker.p) || ""), V.followUp || "", "", OBS.name, V.toolId === "walk" ? (V.data.debrief.praise || "") : (V.topic || "")];
@@ -944,6 +990,265 @@ async function sharePdf(V) {
   if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], text: waText(V) }); return true; }
   return false;
 }
+
+/* ===================== Update 9 ===================== */
+const DEPTS = [["Islamic Studies", "الدراسات الإسلامية", /islam|qur|quran|tahf|إسلام|اسلام|قرآن|تحفيظ|توحيد|فقه|حديث|تفسير/i], ["Social Studies", "الدراسات الاجتماعية", /social|h\s*&\s*g|history|geog|اجتماع|تاريخ|جغراف/i], ["Arabic", "اللغة العربية", /arab|عرب|noor|نور/i], ["English", "اللغة الإنجليزية", /english|phonics|إنجليز/i], ["Mathematics", "الرياضيات", /math|رياضيات/i], ["Science", "العلوم", /scien|physic|chem|biol|علوم|فيزياء|كيمياء|أحياء/i], ["Computer & Digital", "الحاسب والمهارات الرقمية", /comput|ict|digital|tech|حاسب|رقمي/i], ["French", "اللغة الفرنسية", /french|فرنس/i]];
+const deptOf = s => { for (const d of DEPTS) if (d[2].test(s || "")) return d[0]; return "Other subjects"; };
+const deptAr = en => (DEPTS.find(d => d[0] === en) || [0, "مواد أخرى"])[1];
+const todayIso = () => iso(new Date());
+function dlB64(b64s, name) { const bin = atob(b64s); const u8 = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i); const u = URL.createObjectURL(new Blob([u8], { type: "application/pdf" })); const a = document.createElement("a"); a.href = u; a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 5000); }
+const oldApi = e => /Unknown action/i.test(errText(e)) ? "Update the Apps Script to the new version first (update 9 steps)." : errText(e);
+const msgBox = k => st.msg[k] ? `<div class="status ${st.msg[k + "Err"] ? "err" : "ok"}">${esc(st.msg[k])}</div>` : "";
+
+/* ---------- Happening now ---------- */
+const hm2 = (h, mi) => (h < 6 ? h + 12 : h) * 60 + mi;
+const rangeOf = x => { const t = (x.time || "").match(/(\d+):(\d+)\s*-\s*(\d+):(\d+)/); return t ? [hm2(+t[1], +t[2]), hm2(+t[3], +t[4])] : null; };
+const fmtM = m => { const h = Math.floor(m / 60), mi = m % 60; return (h > 12 ? h - 12 : h) + ":" + String(mi).padStart(2, "0") + (h >= 12 ? " pm" : " am"); };
+function nowState() { const n = new Date(); return st.nowAt ? st.nowAt : { day: WD[n.getDay()], m: n.getHours() * 60 + n.getMinutes() }; }
+function nowList(k) {
+  const d = st.data[k]; const N = nowState(); if (!d || !d.tt) return { cur: [], next: [], free: [], N };
+  const today = d.tt.filter(x => x.day === N.day && rangeOf(x));
+  const cur = today.filter(x => { const r = rangeOf(x); return N.m >= r[0] && N.m < r[1]; }).map(x => Object.assign({ school: k }, x));
+  const starts = today.map(x => rangeOf(x)[0]).filter(v => v > N.m); const ns = starts.length ? Math.min(...starts) : null;
+  const next = ns == null ? [] : today.filter(x => rangeOf(x)[0] === ns).map(x => Object.assign({ school: k }, x));
+  const busy = new Set(cur.map(x => x.teacher)); const inDay = today.length && N.m >= Math.min(...today.map(x => rangeOf(x)[0])) && N.m < Math.max(...today.map(x => rangeOf(x)[1]));
+  const free = inDay ? [...new Set(today.map(x => x.teacher))].filter(t => !busy.has(t)).map(t => ({ school: k, teacher: t })) : [];
+  return { cur, next, free, N, ns, any: today.length };
+}
+const stageOrder = { Primary: 1, Intermediate: 2, Secondary: 3 };
+function visitedToday(k, name) { const t = todayIso(); return st.visits.some(v => v.school === k && v.teacher === name && v.date === t && v.kind !== "meeting") || ((st.data[k] || {}).vlog || []).some(v => v.teacher === name && v.date === t && /visit|walk/i.test(v.type)); }
+function renderNow() {
+  const ks = st.nowBoth ? ["amjad", "nahda"] : [st.school];
+  const L = ks.map(nowList); const N = L[0].N;
+  const cur = [].concat(...L.map(x => x.cur)), next = [].concat(...L.map(x => x.next)), free = [].concat(...L.map(x => x.free));
+  const tOf = x => (st.data[x.school].teachers || []).find(t => t.name === x.teacher) || {};
+  cur.sort((a, b) => (stageOrder[tOf(a).stage] || 9) - (stageOrder[tOf(b).stage] || 9) || String(a.cls).localeCompare(String(b.cls), undefined, { numeric: true }));
+  const vis = cur.filter(x => visitedToday(x.school, x.teacher)).length;
+  const weekend = N.day === "Fri" || N.day === "Sat";
+  const card = x => { const r = rangeOf(x); const left = r[1] - N.m; const t = tOf(x); const v = visitedToday(x.school, x.teacher);
+    return `<div class="item" style="cursor:default;align-items:center"><div style="display:flex;gap:10px;align-items:center"><span class="room">${esc(x.cls || "–")}</span><div><b${dir(x.teacher)}>${esc(x.teacher)}</b>${v ? ` <span class="tag" style="color:var(--ok)">✓ visited today</span>` : ""}<div class="small mut">${esc(x.subject)} · P${esc(x.period)} · ${esc(x.time.replace(/\s/g, ""))}${st.nowBoth ? " · " + esc(SCHOOLS[x.school].short) : ""} · <b>${left} min left</b>${t.stage ? " · " + esc(t.stage) : ""}</div></div></div>
+    <div class="row" style="gap:6px;flex-wrap:nowrap"><button class="chip" data-act="nvisit" data-k="${x.school}" data-t="${esc(x.teacher)}" data-p="${esc(x.period)}">Visit</button><button class="chip" data-act="nwalk" data-k="${x.school}" data-t="${esc(x.teacher)}" data-p="${esc(x.period)}">Walk</button></div></div>`; };
+  view.innerHTML = `<h1>🔴 Happening now</h1>
+  <p class="mut small">${esc(WDL[N.day] || N.day)} · ${fmtM(N.m)}${st.nowAt ? " (preview)" : " · updates every minute"} · from the timetable</p>
+  <div class="chips" style="margin:6px 0"><button class="chip" data-act="nboth" data-v="0" aria-pressed="${!st.nowBoth}">${esc(SCHOOLS[st.school].short)}</button><button class="chip" data-act="nboth" data-v="1" aria-pressed="${!!st.nowBoth}">Both schools</button>${st.nowAt ? `<button class="chip" data-act="nlive">Back to live</button>` : ""}</div>
+  <div class="kpis"><div class="kpi"><b>${cur.length}</b><span>Lessons running</span></div><div class="kpi"><b>${free.length}</b><span>Teachers free now</span></div><div class="kpi"><b>${vis}/${cur.length}</b><span>Visited today</span></div></div>
+  ${weekend ? `<div class="status">${esc(WDL[N.day])} is not a school day. Use “Preview another time” below.</div>` : ""}
+  <div class="card"><h2 style="margin-top:0">In class now</h2>${cur.length ? cur.map(card).join("") : `<p class="mut">No lessons are running at this moment${L.some(x => x.ns != null) ? ` · next period starts at ${fmtM(Math.min(...L.filter(x => x.ns != null).map(x => x.ns)))}` : ""}.</p>`}</div>
+  ${next.length ? `<div class="card"><h2 style="margin-top:0">Next period · ${fmtM(Math.min(...L.filter(x => x.ns != null).map(x => x.ns)))}</h2>${next.map(x => `<div class="item" style="cursor:default"><div><b${dir(x.teacher)}>${esc(x.teacher)}</b><div class="small mut">${esc(x.cls)} · ${esc(x.subject)} · P${esc(x.period)}</div></div><span class="tag">${esc(x.time.replace(/\s/g, ""))}</span></div>`).join("")}</div>` : ""}
+  ${free.length ? `<div class="card"><h2 style="margin-top:0">Free now (good time for a one-to-one meeting)</h2><div class="chips">${free.map(x => `<button class="chip" data-act="open2" data-k="${x.school}" data-t="${esc(x.teacher)}"${dir(x.teacher)}>${esc(x.teacher)}</button>`).join("")}</div></div>` : ""}
+  <details class="card"><summary>Preview another time</summary><div class="sel"><div><label class="f" for="nd">Day</label><select id="nd">${["Sun", "Mon", "Tue", "Wed", "Thu"].map(x => `<option value="${x}"${x === N.day ? " selected" : ""}>${WDL[x]}</option>`).join("")}</select></div><div><label class="f" for="nt">Time</label><input id="nt" type="time" value="${String(Math.floor(N.m / 60)).padStart(2, "0")}:${String(N.m % 60).padStart(2, "0")}"></div></div><div class="btns"><button class="btn alt" data-act="nprev">Show</button></div></details>`;
+}
+setInterval(() => { if (st.view === "now" && !st.nowAt && !document.querySelector("details[open]")) render(); }, 60000);
+
+/* ---------- visit plan (home) ---------- */
+async function loadPlan(k) { try { st.plan = st.plan || {}; st.plan[k] = await api("visitPlan", { school: k }); if (st.view === "home" && st.school === k) render(); } catch (e) { st.plan = st.plan || {}; st.plan[k] = { error: oldApi(e) }; } }
+function homeExtras() {
+  const k = st.school; const p = (st.plan || {})[k]; const d = st.data[k] || {};
+  const tools = `<div class="chips" style="margin:8px 0"><button class="chip" data-act="gonow">🔴 Happening now</button><button class="chip" data-act="gorep" data-v="dept">🏛️ Departments</button><button class="chip" data-act="gorep" data-v="mgmt">📋 Weekly report</button><button class="chip" data-act="gorep" data-v="month">🗓️ Monthly reports</button></div>`;
+  const plan = !p ? `<div class="card"><h2 style="margin-top:0">📅 Today's visit plan</h2><p class="mut small">Working out who to visit today…</p></div>`
+    : p.error ? "" : `<div class="card"><h2 style="margin-top:0">📅 Today's visit plan</h2>${p.items.length ? p.items.map((x, i) => `<div class="item" style="cursor:default"><div><b${dir(x.teacher)}>${i + 1}. ${esc(x.teacher)}</b><div class="small mut">P${esc(x.lesson.period)} · ${esc(String(x.lesson.time).replace(/\s/g, ""))} · ${esc(x.lesson.cls)} · ${esc(x.lesson.subject)}</div><div class="small" style="color:var(--teal2)">${esc(x.why.join(" · "))}</div></div><div class="row" style="gap:6px;flex-wrap:nowrap"><button class="chip" data-act="startvisit" data-t="${esc(x.teacher)}">Visit</button><button class="chip" data-act="startwalk" data-t="${esc(x.teacher)}">Walk</button></div></div>`).join("") : `<p class="mut">No more lessons in the timetable today.</p>`}
+      ${p.followups && p.followups.length ? `<p class="small"><b>Follow-ups due:</b> ${p.followups.map(f => esc(f.teacher)).join(" · ")}</p>` : ""}<p class="small mut">Ranked by days since the last visit, follow-ups due, last week's result and recent warnings. You also get this plan by email at 6 am.</p></div>`;
+  const anchor = view.querySelector(".kpis"); if (anchor) anchor.insertAdjacentHTML("beforebegin", tools + plan);
+}
+
+/* ---------- More ---------- */
+function renderMore() {
+  view.innerHTML = `<h1>More</h1>
+  <div class="card">
+  <div class="item" data-act="gotab" data-v="pd"><div><b>🎓 Professional development</b><div class="small mut">Sessions, attendance and PD hours</div></div><span>›</span></div>
+  <div class="item" data-act="gorep" data-v="dept"><div><b>🏛️ Department performance</b><div class="small mut">Weekly and monthly, with points</div></div><span>›</span></div>
+  <div class="item" data-act="gorep" data-v="mgmt"><div><b>📋 Weekly management report</b><div class="small mut">For you and the branch principal</div></div><span>›</span></div>
+  <div class="item" data-act="gorep" data-v="month"><div><b>🗓️ Monthly teacher reports</b><div class="small mut">One PDF per teacher, sent by email</div></div><span>›</span></div>
+  <div class="item" data-act="gotab" data-v="coords"><div><b>👥 Coordinators & report recipients</b><div class="small mut">Who gets visit summaries and reports</div></div><span>›</span></div>
+  <div class="item" data-act="gohist"><div><b>🗂️ Visit history</b><div class="small mut">Reopen and resend any report</div></div><span>›</span></div>
+  <div class="item" data-act="gotab" data-v="settings"><div><b>⚙️ Settings</b><div class="small mut">Apps Script link and PIN</div></div><span>›</span></div></div>
+  <p class="small mut">Automatic emails (after running setupDaily once): 6 am visit plan · Thursday 2 pm weekly + department reports and new badges · last Thursday of the month: monthly department report and every teacher's monthly report.</p>`;
+}
+
+/* ---------- Reports ---------- */
+function repState(d) { st.rep = st.rep || { kind: "dept", scope: "week" }; const R = st.rep; if (!R.week) R.week = d.current; if (!R.month) R.month = (d.weekMap[d.current] || {}).month; return R; }
+async function loadRep(opts) {
+  const d = st.data[st.school]; const R = repState(d); const k = R.kind + "|" + R.scope + "|" + (R.scope === "month" || R.kind === "month" ? R.month : R.week) + "|" + st.school;
+  if (R.key === k && (R.res || R.err || R.loading) && !opts) return; R.key = k; R.res = null; R.err = null; R.loading = true; render();
+  try {
+    if (R.kind === "month") R.res = await api("monthly", { school: st.school, key: R.month });
+    else R.res = await api("report", { school: st.school, kind: R.kind, scope: R.kind === "mgmt" ? "week" : R.scope, key: R.kind === "mgmt" || R.scope === "week" ? R.week : R.month });
+  } catch (e) { R.err = oldApi(e); }
+  R.loading = false; if (R.key !== k) return; if (st.view === "reports") render();
+}
+function renderReports(d) {
+  const R = repState(d); const months = [...new Set(d.weeks.map(w => w.month))]; const past = d.weeks.filter(w => w.start <= new Date());
+  const kinds = [["dept", "🏛️ Departments"], ["mgmt", "📋 Weekly management"], ["month", "🗓️ Monthly teacher reports"]];
+  let body = "";
+  const sel = (R.kind === "dept" ? `<div class="chips" style="margin:6px 0"><button class="chip" data-act="rscope" data-v="week" aria-pressed="${R.scope === "week"}">Weekly</button><button class="chip" data-act="rscope" data-v="month" aria-pressed="${R.scope === "month"}">Monthly</button></div>` : "") +
+    ((R.kind === "mgmt" || (R.kind === "dept" && R.scope === "week")) ? `<label class="f" for="rw">Week</label><select id="rw" data-act="rweek">${past.slice().reverse().map(w => `<option${w.code === R.week ? " selected" : ""}>${esc(w.code)}</option>`).join("")}</select>`
+      : `<label class="f" for="rm">Month</label><select id="rm" data-act="rmonth">${months.map(m => `<option${m === R.month ? " selected" : ""}>${esc(m)}</option>`).join("")}</select>`);
+  if (R.err) body = `<div class="status err">${esc(R.err)}</div>`;
+  else if (!R.res) body = `<div class="loading">Building the report…</div>`;
+  else if (R.kind === "month") {
+    const L = (R.res.list || []).slice().sort((a, b) => (b.points ?? -1e9) - (a.points ?? -1e9));
+    body = `<div class="card"><h2 style="margin-top:0">${esc(R.month)} · ${L.filter(x => x.weeks).length} teachers with data</h2>
+    ${L.map(x => `<div class="item" style="cursor:default"><div><b${dir(x.name)}>${esc(x.name)}</b><div class="small mut">${esc(x.dept)} · ${x.weeks} week(s)${x.email ? "" : " · no email"}</div></div><div class="row" style="gap:6px;flex-wrap:nowrap"><span class="pct">${x.points == null ? "–" : x.points}</span><button class="chip" data-act="mprev" data-t="${esc(x.name)}">PDF</button></div></div>`).join("")}
+    <div class="btns"><button class="btn green" data-act="msendall">${R.preview ? "Tap again to send to " + R.preview.sent.length + " teachers" : "📧 Send to all teachers"}</button></div>${msgBox("rep")}
+    <p class="small mut">Each teacher gets his own report by email (English, or Arabic for identity subjects) with the PDF attached. This also happens by itself on the last Thursday of each month.</p></div>`;
+  } else {
+    const data = R.res.data; const D = R.kind === "dept" ? data : null;
+    body = (D ? `<div class="card"><h2 style="margin-top:0">Department ranking</h2><ol class="rank">${D.map((x, i) => `<li style="cursor:default"><span class="n">${i + 1}</span><div><div class="nm">${esc(x.dept)} · <span dir="rtl">${esc(x.ar)}</span></div><div class="small mut">${x.n} teachers · ${x.visits} visits · 🌟 ${x.apprec} · ⚠️ ${x.warns}${x.best ? " · top: " + esc(x.best) : ""}</div><div class="bar"><i style="width:${Math.max(0, Math.min(100, x.points || 0))}%"></i></div></div><span class="pct">${x.points == null ? "–" : x.points}</span></li>`).join("")}</ol></div>` : "") +
+      `<div class="card repv">${R.res.html}</div>
+      <div class="btns"><button class="btn" data-act="remail">📧 Email PDF</button><button class="btn alt" data-act="rpdf">⬇️ Download PDF</button></div>${msgBox("rep")}`;
+  }
+  view.innerHTML = `<button class="chip" data-act="gotab" data-v="more">← More</button><h1>Reports · ${esc(SCHOOLS[st.school].short)}</h1>
+  <div class="chips" style="margin:6px 0">${kinds.map(([k, l]) => `<button class="chip" data-act="rkind" data-v="${k}" aria-pressed="${R.kind === k}">${l}</button>`).join("")}</div>
+  <div class="card" style="padding-top:4px">${sel}</div>${body}`;
+  loadRep();
+}
+
+/* ---------- Coordinators & recipients ---------- */
+function renderCoords(d) {
+  const depts = [...new Set(d.teachers.map(t => deptOf(t.subject)))]; const co = d.coords || {};
+  view.innerHTML = `<button class="chip" data-act="gotab" data-v="more">← More</button><h1>Coordinators · ${esc(SCHOOLS[st.school].short)}</h1>
+  <div class="card"><p class="small mut" style="margin-top:0">After every class visit or walkthrough you send, the department coordinator gets a short summary and is asked to support the teacher with the agreed action.</p>
+  ${depts.map(dp => `<label class="f">${esc(dp)} · <span dir="rtl">${esc(deptAr(dp))}</span></label><select data-act="setcoord" data-d="${esc(dp)}"><option value="">— no coordinator —</option>${d.teachers.slice().sort((a, b) => (deptOf(b.subject) === dp) - (deptOf(a.subject) === dp)).map(t => `<option value="${esc(t.name)}"${co[dp] === t.name ? " selected" : ""}>${esc(t.name)} · ${esc(t.subject)}</option>`).join("")}</select>`).join("")}
+  ${msgBox("co")}</div>
+  <div class="card"><h2 style="margin-top:0">Report recipients</h2><p class="small mut">The weekly and monthly reports always go to you${d.me ? " (" + esc(d.me) + ")" : ""}. Add the branch principal or others, separated by commas.</p>
+  <input id="recips" value="${esc(d.recips || "")}" placeholder="principal@school.com" autocapitalize="off"><div class="btns"><button class="btn alt" data-act="saverecips">Save</button></div>${msgBox("rc")}</div>`;
+}
+async function coordNotify(V) {
+  if (V.noCoord || (V.done && V.done.coord)) return; const d = st.data[V.school]; const t = teacherOf(V); const dept = deptOf(V.subject || t.subject); const c = (d.coords || {})[dept];
+  if (!c || c === V.teacher) return; const walk = V.toolId === "walk"; const sm = summary(V);
+  try {
+    await api("coordNotify", { school: V.school, coordinator: c, teacher: V.teacher, dept, kind: walk ? "walk" : "visit", date: V.date, cls: [V.grade, V.subject].filter(Boolean).join(" · "), score: sm.text,
+      strength: walk ? V.data.debrief.praise : (V.tracker && V.tracker.s) || "", area: walk ? "" : (V.tracker && V.tracker.a) || "", action: walk ? V.data.debrief.next : (V.plan && V.plan.goal) || (V.tracker && V.tracker.p) || "", followUp: V.followUp || "" });
+    V.done.coord = true; save(); st.msg.coord = "Summary sent to the coordinator " + c + "."; st.msg.coordErr = 0;
+  } catch (e) { st.msg.coord = "Coordinator summary: " + oldApi(e); st.msg.coordErr = 1; }
+}
+function coordCard(V) {
+  const d = st.data[V.school]; const dept = deptOf(V.subject || teacherOf(V).subject); const c = (d.coords || {})[dept];
+  if (!c || c === V.teacher) return "";
+  return `<div class="card" id="cocard"><div class="row" style="justify-content:space-between"><span class="small">👥 Coordinator summary to <b>${esc(c)}</b> (${esc(dept)})</span><button class="chip" data-act="cotog" aria-pressed="${!V.noCoord}">${V.done && V.done.coord ? "Sent ✓" : V.noCoord ? "Off" : "On"}</button></div>${msgBox("coord")}</div>`;
+}
+
+/* ---------- Rank profile ---------- */
+const RKL = [["ws", "Workshops delivered", "ورش تدريبية نفذها"], ["ml", "Model / applied lessons", "حصص تطبيقية"], ["br", "Bulletins / action research", "نشرات أو بحوث إجرائية"], ["mb", "Professional memberships", "عضويات مهنية"], ["ex", "Exhibitions / forums", "معارض أو ملتقيات"], ["ks", "Knowledge sharing", "مشاركة المعرفة"], ["in", "Initiatives", "مبادرات"], ["sp", "Students sponsored", "رعاية مجموعة طلاب"]];
+const rkColor = p => p == null ? "var(--line)" : p >= .95 ? "#4a7d14" : p >= .9 ? "#1b84a6" : p >= .75 ? "#c48a1b" : "#b3261e";
+function renderRank(d) {
+  const t = d.teachers.find(x => x.name === st.teacher); const R = (d.ranks || {})[st.teacher];
+  if (!t) { st.view = "teachers"; return render(); }
+  if (!R) { view.innerHTML = `<button class="chip" data-act="open" data-t="${esc(t.name)}">← Back</button><h1>Rank profile</h1><div class="status">Update the Apps Script to version 9 to see the rank profile.</div>`; return; }
+  const E = R.ev || {};
+  view.innerHTML = `<button class="chip" data-act="open" data-t="${esc(t.name)}">← ${esc(t.name)}</button>
+  <h1 dir="rtl" style="text-align:right">ملف رتبة المعلم</h1><p class="mut" dir="rtl" style="text-align:right">${esc(t.name)} · ${esc(t.subject)} · الرتبة الحالية: ${esc(R.current.ar)}</p>
+  <div class="card" dir="rtl" style="text-align:right"><div style="display:flex;gap:14px;align-items:center"><div class="ring" style="--p:${R.total || 0};--c:${rkColor(R.total == null ? null : R.total / 100)}"><b>${R.total == null ? "–" : R.total + "%"}</b></div><div><b>${esc(R.status.ar)}</b><div class="small mut">${esc(R.status.en)}${R.est ? " · تقدير مبدئي: بعض المجالات بلا بيانات بعد" : ""}</div></div></div>
+  ${R.checks.map(c => `<div class="item" style="cursor:default"><span>${c.ok ? "✅" : "⬜"} ${esc(c.ar)}</span><b>${esc(c.v)}</b></div>`).join("")}</div>
+  ${R.domains.map(dm => `<div class="card" dir="rtl" style="text-align:right"><div class="row" style="justify-content:space-between"><h2 style="margin:0">${esc(dm.ar)} <span class="small mut">${dm.w}%</span></h2><b style="color:${rkColor(dm.pct)}">${pct(dm.pct)}</b></div><div class="bar"><i style="width:${Math.round((dm.pct || 0) * 100)}%;background:${rkColor(dm.pct)}"></i></div>
+    ${dm.parts.map(p => `<div class="row small" style="justify-content:space-between;margin-top:6px"><span>${esc(p.ar)}</span><span class="mut">${pct(p.v)}</span></div>`).join("")}</div>`).join("")}
+  ${R.missing.length ? `<div class="card" dir="rtl" style="text-align:right"><h2 style="margin-top:0">لرفع النقاط أولًا</h2>${R.missing.map(m => `<div class="item" style="cursor:default"><span>${esc(m.ar)} <span class="small mut">(${pct(m.v)})</span></span><b style="color:var(--green)">+${m.gain}</b></div>`).join("")}</div>` : ""}
+  <div class="card" dir="rtl" style="text-align:right"><h2 style="margin-top:0">الشواهد (اضغط + عند كل شاهد)</h2>
+  ${RKL.map(([k, en, ar]) => `<div class="item" style="cursor:default;align-items:center"><div><b>${esc(ar)}</b><div class="small mut" dir="ltr" style="text-align:right">${esc(en)}</div></div><div class="row" style="gap:6px;flex-wrap:nowrap"><button class="chip" data-act="rkc" data-c="${k}" data-v="-1" aria-label="minus">−</button><b style="min-width:1.5em;text-align:center">${E[k] || 0}</b><button class="chip" data-act="rkc" data-c="${k}" data-v="1" aria-label="plus">+</button></div></div>`).join("")}${msgBox("rk")}</div>
+  <div class="btns"><button class="btn" data-act="rkfile">⬇️ ملف الشواهد PDF للجنة</button></div>
+  <p class="small mut" dir="rtl" style="text-align:right">الأوزان من وثيقة مشروع رتب المعلمين ١٤٤٧هـ (الممارسات ٢٥٪ · النواتج ٤٠٪ · المسؤوليات ٢٥٪ · الإبداع ١٠٪). الحساب آلي من المتتبعات والشواهد، والاعتماد النهائي للجنة الفرعية.</p>`;
+}
+
+/* ---------- Profile extras: rank, badges, student results ---------- */
+function profileExtras() {
+  const d = st.data[st.school]; const name = st.teacher; const R = (d.ranks || {})[name]; const B = (d.badges || {})[name] || []; const TR = (st.tres || {})[st.school + "|" + name];
+  const rank = R ? `<div class="card" data-act="gorank" style="cursor:pointer"><div class="row" style="justify-content:space-between"><h2 style="margin:0">🎖️ Rank profile · ملف الرتبة</h2><b style="color:${rkColor(R.total == null ? null : R.total / 100)}">${R.total == null ? "–" : R.total + "%"}</b></div><div class="bar"><i style="width:${R.total || 0}%;background:${rkColor(R.total == null ? null : R.total / 100)}"></i></div><p class="small" dir="rtl" style="text-align:right;margin:6px 0 0">${esc(R.status.ar)} · اضغط لفتح الملف</p></div>` : "";
+  const badges = B.length ? `<div class="card"><h2 style="margin-top:0">Badges · الشارات</h2><div class="chips">${B.map(b => `<span class="chip" style="cursor:default">${b.emoji} ${esc(b.en)}</span>`).join("")}</div></div>` : "";
+  const res = `<div class="card"><h2 style="margin-top:0">📚 Students' results</h2>${!TR ? `<button class="btn alt" data-act="tres">Show results by class</button>` : TR.loading ? `<p class="mut">Reading the student tracker…</p>` : TR.error ? `<div class="status err">${esc(TR.error)}</div>` :
+    `<div class="kpis"><div class="kpi"><b>${pct(TR.avg)}</b><span>Average (${TR.n} students)</span></div><div class="kpi"><b>${TR.risk.length}</b><span>Below 60%</span></div>${[["mid", "Mid-semester"], ["q2", "Quiz 2"], ["ca", "CA"]].map(([k, l]) => `<div class="kpi"><b>${pct(TR.parts[k])}</b><span>${l}</span></div>`).join("")}</div>
+    ${TR.classes.map(c => `<div class="item" style="cursor:default"><div><b>${esc(c.cls)}</b><div class="small mut">${c.n} students${c.risk ? ` · <span style="color:var(--bad)">${c.risk} below 60%</span>` : ""}</div></div><span class="pct">${pct(c.avg)}</span></div>`).join("")}
+    ${TR.risk.length ? `<details><summary>Students below 60% (${TR.risk.length})</summary>${TR.risk.map(r => `<div class="row small" style="justify-content:space-between"><span${dir(r.student)}>${esc(r.student)} · ${esc(r.cls)}</span><b style="color:var(--bad)">${pct(r.p)}</b></div>`).join("")}</details>
+    <div class="btns"><button class="btn green" data-act="remed">${TR.confirm ? "Tap again to email the plan" : "📧 Send remedial plan to the teacher"}</button></div>` : ""}${msgBox("remed")}`}</div>`;
+  const anchor = view.querySelector(".kpis"); if (anchor) anchor.insertAdjacentHTML("afterend", rank + badges);
+  const hist = [...view.querySelectorAll(".card")].pop(); if (hist) hist.insertAdjacentHTML("beforebegin", res);
+}
+
+/* ---------- Student voice (class visit, step Observe) ---------- */
+const SVQ = { en: ["I know what I am learning today", "The teacher helps me when I am stuck", "I know how to improve my work", "I enjoy learning in this class", "I feel safe to ask questions"],
+  ar: ["أعرف ماذا أتعلم اليوم", "يساعدني المعلم عندما أواجه صعوبة", "أعرف كيف أحسّن عملي", "أستمتع بالتعلم في هذا الفصل", "أشعر بالأمان لطرح الأسئلة"] };
+function svCard(V) {
+  const T = tool(V) || {}; const Q = SVQ[T.rtl ? "ar" : "en"]; const sv = V.data.sv || {};
+  return `<div class="card" id="svcard"${T.rtl ? ' dir="rtl" style="text-align:right"' : ""}><h2 style="margin-top:0">${T.rtl ? "🗣️ صوت الطلاب (اختياري)" : "🗣️ Student voice (optional)"}</h2><p class="small mut">${T.rtl ? "اسأل ٣–٥ طلاب واضغط 👍 أو 👎 لكل إجابة." : "Ask 3–5 students and tap 👍 or 👎 for each answer."}</p>
+  ${Q.map((q, i) => { const c = sv[i] || [0, 0]; return `<div class="item" style="cursor:default;align-items:center"><span class="small">${esc(q)}</span><div class="row" style="gap:4px;flex-wrap:nowrap"><button class="chip sm" data-act="sv" data-i="${i}" data-v="0">👍 ${c[0]}</button><button class="chip sm" data-act="sv" data-i="${i}" data-v="1">👎 ${c[1]}</button>${c[0] + c[1] ? `<button class="chip sm" data-act="svr" data-i="${i}" aria-label="reset">↺</button>` : ""}</div></div>`; }).join("")}</div>`;
+}
+
+/* ---------- Voice notes ---------- */
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+function enhanceMics() {
+  view.querySelectorAll("textarea").forEach(ta => {
+    if (ta.dataset.mic) return; ta.dataset.mic = 1; if (!ta.id) ta.id = "ta" + Math.random().toString(36).slice(2, 8);
+    ta.insertAdjacentHTML("afterend", `<div class="row" style="gap:6px;margin-top:4px"><button type="button" class="chip sm" data-act="mic" data-for="${ta.id}" data-lang="ar-SA">🎤 عربي</button><button type="button" class="chip sm" data-act="mic" data-for="${ta.id}" data-lang="en-US">🎤 English</button></div>`);
+  });
+}
+let recog = null;
+function startMic(b) {
+  const ta = document.getElementById(b.dataset.for); if (!ta) return;
+  if (!SR) { b.textContent = "Use the keyboard's 🎤"; return; }
+  if (recog) { try { recog.stop(); } catch (e) { } recog = null; document.querySelectorAll('[data-act="mic"]').forEach(x => x.removeAttribute("aria-pressed")); return; }
+  recog = new SR(); recog.lang = b.dataset.lang; recog.interimResults = false; recog.continuous = true; b.setAttribute("aria-pressed", "true"); const base = ta.value;
+  let said = "";
+  recog.onresult = e => { for (let i = e.resultIndex; i < e.results.length; i++) if (e.results[i].isFinal) said += (said ? " " : "") + e.results[i][0].transcript; ta.value = (base ? base.replace(/\s*$/, " ") : "") + said; ta.dispatchEvent(new Event("input", { bubbles: true })); };
+  recog.onend = () => { b.removeAttribute("aria-pressed"); recog = null; };
+  recog.onerror = () => { b.removeAttribute("aria-pressed"); recog = null; };
+  try { recog.start(); } catch (e) { recog = null; }
+}
+
+/* ---------- hooks ---------- */
+function afterRender() {
+  if (st.view === "visit" && st.V && st.V.step === 1 && !document.getElementById("svcard")) { const bs = view.querySelectorAll(".btns"); const last = bs[bs.length - 1]; if (last) last.insertAdjacentHTML("beforebegin", svCard(st.V)); }
+  const fin = st.view === "visit" && st.V && st.V.step === 3 ? st.V : st.view === "walk" && st.W && st.W.step === 1 ? st.W : null;
+  if (fin && st.data[fin.school] && !document.getElementById("cocard")) view.insertAdjacentHTML("beforeend", coordCard(fin));
+  if (st.view === "profile" && st.teacher && st.data[st.school] && st.data[st.school].teachers) profileExtras();
+  if (st.view === "home" && st.data[st.school] && st.data[st.school].teachers && !st.data[st.school].error) homeExtras();
+  enhanceMics();
+}
+view.addEventListener("change", async e => {
+  const el = e.target; const R = st.rep;
+  if (el.dataset.act === "rweek") { R.week = el.value; R.preview = null; st.msg = {}; loadRep(); }
+  if (el.dataset.act === "rmonth") { R.month = el.value; R.preview = null; st.msg = {}; loadRep(); }
+  if (el.dataset.act === "setcoord") { const d = st.data[st.school]; d.coords = d.coords || {}; if (el.value) d.coords[el.dataset.d] = el.value; else delete d.coords[el.dataset.d];
+    try { await api("setCoord", { school: st.school, dept: el.dataset.d, teacher: el.value }); st.msg.co = "Saved."; st.msg.coErr = 0; } catch (x) { st.msg.co = oldApi(x); st.msg.coErr = 1; } render(); }
+});
+view.addEventListener("click", async e => {
+  const b = e.target.closest("[data-act]"); if (!b || b.tagName === "SELECT" || b.tagName === "INPUT" || b.tagName === "TEXTAREA") return;
+  const a = b.dataset.act; const d = st.data[st.school];
+  try {
+    if (a === "gonow") { st.view = "now"; render(); window.scrollTo(0, 0); }
+    else if (a === "gotab") { st.view = b.dataset.v; st.msg = {}; st.PDA = null; st.PDT = null; render(); window.scrollTo(0, 0); }
+    else if (a === "gorep") { st.rep = Object.assign(st.rep || { scope: "week" }, { kind: b.dataset.v, preview: null }); st.view = "reports"; st.msg = {}; render(); window.scrollTo(0, 0); }
+    else if (a === "nboth") { st.nowBoth = b.dataset.v === "1"; render(); }
+    else if (a === "nlive") { st.nowAt = null; render(); }
+    else if (a === "nprev") { const [h, m] = ($("#nt").value || "08:00").split(":").map(Number); st.nowAt = { day: $("#nd").value, m: h * 60 + m }; render(); }
+    else if (a === "nvisit" || a === "nwalk") { st.school = b.dataset.k; header(); a === "nvisit" ? newVisit(b.dataset.t) : newWalk(b.dataset.t);
+      const O = a === "nvisit" ? st.V : st.W; const x = O && sessions(O).find(y => y.period === b.dataset.p); if (x) { useSession(O, x); if (a === "nvisit") autoTool(O); save(); render(); } }
+    else if (a === "open2") { st.school = b.dataset.k; st.teacher = b.dataset.t; st.view = "profile"; st.msg = {}; render(); window.scrollTo(0, 0); }
+    else if (a === "rkind") { st.rep.kind = b.dataset.v; st.rep.preview = null; st.msg = {}; render(); }
+    else if (a === "rscope") { st.rep.scope = b.dataset.v; st.msg = {}; render(); }
+    else if (a === "remail" || a === "rpdf") { const R = st.rep; b.disabled = true; st.msg.rep = a === "remail" ? "Sending…" : "Making the PDF…"; st.msg.repErr = 0; render();
+      const r = await api("report", { school: st.school, kind: R.kind, scope: R.kind === "mgmt" ? "week" : R.scope, key: R.kind === "mgmt" || R.scope === "week" ? R.week : R.month, email: a === "remail", pdf: a === "rpdf" });
+      if (a === "rpdf") { dlB64(r.pdf, r.filename); st.msg.rep = "PDF downloaded."; } else st.msg.rep = r.sentTo ? "Emailed to " + r.sentTo + "." : "No recipient email found."; render(); }
+    else if (a === "mprev") { st.msg.rep = "Making the PDF…"; st.msg.repErr = 0; render(); const r = await api("monthly", { school: st.school, key: st.rep.month, teacher: b.dataset.t }); dlB64(r.pdf, r.filename); st.msg.rep = "PDF downloaded."; render(); }
+    else if (a === "msendall") { const R = st.rep; b.disabled = true;
+      if (!R.preview) { R.preview = await api("monthly", { school: st.school, key: R.month, dryRun: true }); st.msg.rep = R.preview.sent.length + " teachers will get their report." + (R.preview.skipped.length ? " Skipped: " + R.preview.skipped.join(", ") + "." : ""); st.msg.repErr = 0; render(); }
+      else { st.msg.rep = "Sending…"; render(); const r = await api("monthly", { school: st.school, key: R.month, send: true }); st.msg.rep = "Sent to " + r.sent.length + " teachers." + (r.skipped.length ? " Skipped: " + r.skipped.join(", ") + "." : ""); R.preview = null; render(); } }
+    else if (a === "saverecips") { const r = await api("setRecips", { school: st.school, emails: $("#recips").value }); d.recips = $("#recips").value; st.msg.rc = "Reports go to: " + r.to; st.msg.rcErr = 0; render(); }
+    else if (a === "cotog") { const V = st.view === "walk" ? st.W : st.V; if (V && !(V.done && V.done.coord)) { V.noCoord = !V.noCoord; save(); render(); } }
+    else if (a === "gorank") { st.view = "rank"; st.msg = {}; render(); window.scrollTo(0, 0); }
+    else if (a === "rkc") { const R = d.ranks[st.teacher]; const E = R.ev = R.ev || {}; const v = Math.max(0, (E[b.dataset.c] || 0) + +b.dataset.v); E[b.dataset.c] = v; st.msg.rk = "Saving…"; st.msg.rkErr = 0; render();
+      const r = await api("rankSave", { school: st.school, teacher: st.teacher, key: b.dataset.c, value: v }); d.ranks[st.teacher] = r.rank; st.msg.rk = "Saved to the Rank Evidence tab."; render(); }
+    else if (a === "rkfile") { st.msg.rk = "Making the PDF…"; st.msg.rkErr = 0; render(); const r = await api("rankFile", { school: st.school, teacher: st.teacher }); dlB64(r.pdf, r.filename); st.msg.rk = "PDF downloaded."; render(); }
+    else if (a === "tres") { const k = st.school + "|" + st.teacher; st.tres = st.tres || {}; st.tres[k] = { loading: true }; render();
+      try { st.tres[k] = await api("teacherResults", { school: st.school, teacher: st.teacher }); if (!st.tres[k].n) st.tres[k] = { error: "No students found for this teacher in the student tracker." }; } catch (x) { st.tres[k] = { error: oldApi(x) }; } render(); }
+    else if (a === "remed") { const k = st.school + "|" + st.teacher; const TR = st.tres[k];
+      if (!TR.confirm) { TR.confirm = true; st.msg.remed = `The plan with ${TR.risk.length} students below 60% will be emailed to the teacher.`; st.msg.remedErr = 0; render(); return; }
+      b.disabled = true; const r = await api("remedial", { school: st.school, teacher: st.teacher }); TR.confirm = false; st.msg.remed = "Remedial plan emailed to " + r.to + "."; render(); }
+    else if (a === "sv" || a === "svr") { const V = st.V; const sv = V.data.sv = V.data.sv || {}; const i = +b.dataset.i; const c = sv[i] = sv[i] || [0, 0]; if (a === "svr") sv[i] = [0, 0]; else c[+b.dataset.v]++; V.data.svq = SVQ[(tool(V) || {}).rtl ? "ar" : "en"]; save(); render(); }
+    else if (a === "mic") startMic(b);
+  } catch (x) {
+    const k = /^r(email|pdf)|^m(prev|sendall)/.test(a) ? "rep" : /^rk/.test(a) ? "rk" : a === "remed" ? "remed" : a === "saverecips" ? "rc" : "rep";
+    st.msg[k] = oldApi(x); st.msg[k + "Err"] = 1; render();
+  }
+});
 
 /* ---------- events ---------- */
 document.querySelector(".seg").addEventListener("click", e => {
@@ -997,7 +1302,8 @@ view.addEventListener("click", async e => {
       if (from === 1 && V.step === 2 && V.startedAt && !V.durationSet) { V.extra.duration = mins(V.startedAt) + " min"; V.durationSet = true; }
       if (from === 1 && V.step === 2) { if (!V.plan) await makePlan(true); else autoDebrief(V); } if (V.step === 3) { st.pdf = null; st.pdfErr = 0; } save(); render(); window.scrollTo(0, 0); }
     else if (a === "wnext") { if (!V.extra.minutes && V.startedAt) V.extra.minutes = String(mins(V.startedAt)); walkTexts(V, true); V.step = 1; st.pdf = null; st.pdfErr = 0; save(); render(); window.scrollTo(0, 0); }
-    else if (a === "wallyes") { TOOLS.walk.forEach(([c]) => { if (V.data.ratings[c] == null) V.data.ratings[c] = 3; }); save(); render(); }
+    else if (a === "wallyes") { walkItems(V).forEach(i => { if (V.data.ratings[i.k] == null) V.data.ratings[i.k] = 3; }); save(); render(); }
+    else if (a === "wtheme") { V.theme = b.dataset.v; V.data.ratings = {}; save(); render(); }
     else if (a === "wtexts") { walkTexts(V, false); st.pdf = null; st.pdfErr = 0; save(); render(); }
     else if (a === "vcancel" || a === "wcancel" || a === "vdone") { if (a === "vdone" || !V || V.done.tracker || !Object.keys(V.data.ratings).length || b.dataset.sure) { if (st.view === "walk") st.W = null; else st.V = null; st.pdf = null; st.msg = {}; save(); st.view = st.teacher ? "profile" : "home"; render(); } else { b.dataset.sure = 1; b.textContent = "Discard? Tap again"; } }
     else if (a === "sess") { const x = sessions(V)[+b.dataset.i]; if (x) { useSession(V, x); if (st.view === "visit" && !Object.keys(V.data.ratings).length) autoTool(V); save(); render(); } }
@@ -1088,14 +1394,14 @@ view.addEventListener("click", async e => {
         try { const done = await updateTracker(V); V.done.tracker = true; save(); let ap = []; try { ap = await pdAutoApplied(V); } catch (x) { } st.msg.tracker = "Tracker: " + done.join(" · ") + (ap.length ? " · PD “+ applied”: " + ap.join(", ") : ""); loadVisits(); }
         catch (x) { st.msg.tracker = errText(x); st.msg.trackerErr = 1; render(); return; } }
       if (!V.done.email) { st.msg.email = "Sending the email…"; st.msg.emailErr = 0; render();
-        try { await sendEmail(V); V.done.email = true; save(); st.msg.email = "Email sent to " + to + " with the PDF attached."; }
+        try { await sendEmail(V); V.done.email = true; save(); st.msg.email = "Email sent to " + to + " with the PDF attached."; await coordNotify(V); }
         catch (x) { st.msg.email = errText(x); st.msg.emailErr = 1; } }
       render(); loadSchool(V.school).then(() => { if (st.view === "visit" || st.view === "walk") render(); });
     }
     else if (a === "email") {
       const inp = $("#sem"); if (inp) await saveEmail(inp.dataset.k, inp.value);
       st.msg.email = "Sending…"; st.msg.emailErr = 0; render();
-      await sendEmail(V); V.done.email = true; save(); st.msg.email = "Email sent to " + st.emails[V.school + "|" + V.teacher] + " with the PDF attached."; render();
+      await sendEmail(V); V.done.email = true; save(); st.msg.email = "Email sent to " + st.emails[V.school + "|" + V.teacher] + " with the PDF attached."; await coordNotify(V); render();
     }
     else if (a === "wa") {
       const t = teacherOf(V); const nb = waNumber(t.mobile);

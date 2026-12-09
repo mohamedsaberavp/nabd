@@ -166,6 +166,13 @@
     }
     d.y += 10;
 
+    /* student voice (tap counts) */
+    const sv = v.data.sv || {}; const svq = v.data.svq || [];
+    const svRows = Object.keys(sv).filter(i => (sv[i][0] + sv[i][1]) > 0 && svq[i]);
+    if (svRows.length) {
+      d.section(T.rtl ? "صوت الطلاب" : "Student voice");
+      svRows.forEach(i => d.field(svq[i], (T.rtl ? `${sv[i][0]} من ${sv[i][0] + sv[i][1]} أجابوا بنعم` : `${sv[i][0]} of ${sv[i][0] + sv[i][1]} said yes`) + ` (${Math.round(sv[i][0] / (sv[i][0] + sv[i][1]) * 100)}%)`));
+    }
     /* debrief */
     d.section(T.kind === "dl" ? (T.rtl ? "الحوار المهني بعد الزيارة" : "Post-visit professional conversation") : (T.rtl ? "ملحق المداولة الإشرافية وخطة التحسين" : "Observation debrief & improvement plan"));
     T.debrief.forEach(([k, l]) => d.field(l, (v.data.debrief || {})[k]));
