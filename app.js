@@ -98,6 +98,7 @@ function header() {
   const tab = ({ profile: "teachers", rank: "teachers", pd: "more", reports: "more", coords: "more", history: "more", settings: "more" })[st.view] || st.view;
   document.querySelectorAll(".tabs button").forEach(b => b.dataset.v === tab ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current"));
   document.documentElement.style.setProperty("--acc", SCHOOLS[st.school].acc);
+  const gr = document.getElementById("greet"); if (gr) { const h = new Date().getHours(); gr.textContent = h < 12 ? "Good morning · صباح الخير" : h < 17 ? "Good afternoon · مساء الخير" : "Good evening · مساء الخير"; }
 }
 function render() { renderCore(); try { afterRender(); } catch (e) { console.error(e); } }
 function renderCore() {
@@ -1439,6 +1440,7 @@ function renderSettings() {
   <p class="small mut">Observer on every report: ${esc(OBS.name)} · ${esc(OBS.role)}</p>`;
 }
 document.querySelector("#gear").addEventListener("click", () => { st.view = "settings"; st.msg = {}; render(); });
+const meImg = document.querySelector("#me"); if (meImg) { meImg.style.cursor = "pointer"; meImg.addEventListener("click", () => { st.view = "home"; st.msg = {}; render(); window.scrollTo(0, 0); }); }
 window.addEventListener("beforeinstallprompt", e => { e.preventDefault(); st.bip = e; if (st.view === "settings") render(); });
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => { });
 
