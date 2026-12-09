@@ -51,11 +51,23 @@ async function api(action, payload) {
 }
 const errText = e => (e && e.message) || String(e);
 
+const cacheGet = k => { try { return JSON.parse(localStorage.getItem("nabd.cache." + k) || "null"); } catch (e) { return null; } };
+const cacheSet = (k, R) => { try { localStorage.setItem("nabd.cache." + k, JSON.stringify(R)); } catch (e) { } };
 async function loadSchool(k) {
+  const first = !(st.data[k] && st.data[k].teachers);
+  if (first) { const c = cacheGet(k); if (c && c.R) { try { applyLoad(k, c.R, new Date(c.at)); } catch (e) { } } }
   st.data[k] = Object.assign(st.data[k] || {}, { loading: true, error: null });
-  render();
+  if (!st.data[k].teachers) render();
   try {
-    const R = await api("load", { school: k });
+    const R = await api("load", { school: k, lite: true });
+    const old = cacheGet(k); if (old && old.R && old.R.extra && !R.extra) R.extra = old.R.extra;
+    applyLoad(k, R, new Date()); cacheSet(k, { R, at: Date.now() }); render(); loadPlan(k);
+    api("extra", { school: k }).then(X => { R.extra = X; cacheSet(k, { R, at: Date.now() }); const d = st.data[k]; if (!d || !X || X.error) return;
+      Object.assign(d, { ranks: X.ranks || null, badges: X.badges || {}, coords: X.coords || {}, recips: X.recips || "", me: X.me || "" }); if (X.results) { st.results = st.results || {}; st.results[k] = X.results; } if (st.school === k && /home|profile|rank|coords/.test(st.view)) render(); }).catch(() => { });
+  } catch (e) { if (st.data[k] && st.data[k].teachers) { st.data[k].loading = false; st.data[k].stale = errText(e); render(); } else { st.data[k] = { loading: false, error: errText(e) }; render(); } }
+}
+function applyLoad(k, R, at) {
+  {
     const tch = R.teachers, ev = R.ev, wk = R.weeks, opt = R.opts, cl = R.classera, log = R.log;
     Object.assign(st.emails, R.emails || {});
     const evNames = new Set(ev.map(r => r[1]).filter(Boolean));
@@ -71,12 +83,10 @@ async function loadSchool(k) {
     const vlog = log.filter(r => r[0]).map(r => ({ date: r[0], week: r[1], teacher: r[2], subject: r[3], type: r[4], tool: r[5], score: r[6], score5: r[7], strength: r[8], area: r[9], action: r[10], follow: r[11], sent: r[12] }));
     const tt = (R.timetable || []).filter(r => r[0] && r[2]).map(r => ({ teacher: r[0], day: r[2], period: String(r[3]), time: r[4] || "", subject: r[5] || "", cls: r[6] || "" }));
     st.data[k] = { loading: false, teachers, weeks, weekMap, rows, current: cur && cur.code, classera, vlog, tt, emailList, pd: R.pd || null, tom: R.tom || [], ranks: (R.extra || {}).ranks || null, badges: (R.extra || {}).badges || {}, coords: (R.extra || {}).coords || {}, recips: (R.extra || {}).recips || "", me: (R.extra || {}).me || "",
-      opts: { s: opt.map(r => r[0]).filter(Boolean), a: opt.map(r => r[1]).filter(Boolean), p: opt.map(r => r[2]).filter(Boolean) }, at: new Date() };
+      opts: { s: opt.map(r => r[0]).filter(Boolean), a: opt.map(r => r[1]).filter(Boolean), p: opt.map(r => r[2]).filter(Boolean) }, at: at || new Date() };
     if (!st.period[k] && cur) st.period[k] = { month: cur.month, week: "all" };
     if ((R.extra || {}).results) { st.results = st.results || {}; st.results[k] = R.extra.results; }
-    loadPlan(k);
-  } catch (e) { st.data[k] = { loading: false, error: errText(e) }; }
-  render();
+  }
 }
 async function loadVisits() { try { const r = await api("visits"); st.visits = r.visits || []; if (st.view === "home" || st.view === "history") render(); } catch (e) { } }
 
@@ -499,8 +509,8 @@ function renderWalk() {
 const NOTICE = {
   thanks: { en: ["Outstanding class visit", "Excellent lesson planning", "Weekly plans always on time", "Active use of Classera", "Strong student results", "Initiative and extra effort", "Excellent cooperation with colleagues", "Commitment and punctuality"],
             ar: ["زيارة صفية متميزة", "تميز في التخطيط للدروس", "تسليم الخطط الأسبوعية في موعدها", "التفاعل المتميز على منصة كلاسيرا", "نتائج متميزة للطلاب", "المبادرة وبذل جهد إضافي", "التعاون المثمر مع الزملاء", "الالتزام والانضباط في المواعيد"] },
-  warning: { en: ["Weekly plan not submitted on time", "Lesson preparation not uploaded on Classera", "Late arrival or absence from class", "Grades not entered on Classera on time", "Agreed improvement plan not followed", "Assigned duties not completed", "Classroom management concerns", "School policies not followed"],
-             ar: ["عدم تسليم الخطة الأسبوعية في موعدها", "عدم رفع تحضير الدروس على كلاسيرا", "التأخر عن الحصة أو الغياب عنها", "عدم رصد الدرجات على كلاسيرا في موعدها", "عدم الالتزام بخطة التحسين المتفق عليها", "عدم إنجاز المهام المكلف بها", "ملاحظات على إدارة الصف", "عدم الالتزام بسياسات المدرسة"] }
+  warning: { en: ["Weekly plan not submitted on time", "Lesson preparation not uploaded on Classera", "Late arrival or absence from class", "Grades not entered on Classera on time", "Agreed improvement plan not followed", "Assigned duties not completed", "Classroom management concerns", "School policies not followed", "Lesson on the board not aligned with the weekly plan"],
+             ar: ["عدم تسليم الخطة الأسبوعية في موعدها", "عدم رفع تحضير الدروس على كلاسيرا", "التأخر عن الحصة أو الغياب عنها", "عدم رصد الدرجات على كلاسيرا في موعدها", "عدم الالتزام بخطة التحسين المتفق عليها", "عدم إنجاز المهام المكلف بها", "ملاحظات على إدارة الصف", "عدم الالتزام بسياسات المدرسة", "عدم التوافق بين الدرس المعروض على السبورة والخطة الأسبوعية"] }
 };
 const THANKS_EN_PHRASE = ["your outstanding class visit", "your excellent lesson planning", "submitting your weekly plans on time", "your active use of Classera", "your students' strong results", "your initiative and extra effort", "your excellent cooperation with colleagues", "your commitment and punctuality"];
 function newNotice(name, type) {
