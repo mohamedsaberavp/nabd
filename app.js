@@ -9,6 +9,13 @@ const WALK_TOOL = { id: "walk", kind: "dl", label: "Walkthrough", title: "Learni
   scale: [{ v: 0, t: "—" }, { v: 1, t: "No" }, { v: 2, t: "Partly" }, { v: 3, t: "Yes" }], focus: [], pre: [],
   groups: [{ name: "Look-fors", items: TOOLS.walk.map(([c, t]) => ({ k: c, title: t, look: "" })) }], voice: [], voiceLabel: "",
   debrief: [["praise", "What went well"], ["next", "One next step"]] };
+/* Duty days: Al-Amjad on Monday and Tuesday, Al-Nahda on Sunday, Wednesday and Thursday */
+const DUTY = { amjad: ["Mon", "Tue"], nahda: ["Sun", "Wed", "Thu"] };
+const WDS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const schoolOfDay = (d) => { const w = WDS[(d || new Date()).getDay()]; return DUTY.amjad.includes(w) ? "amjad" : DUTY.nahda.includes(w) ? "nahda" : null; };
+const dutyIso = (school, isoD) => { const d = new Date(isoD + "T12:00:00"); for (let i = 0; i < 8; i++) { if ((DUTY[school] || []).includes(WDS[d.getDay()])) break; d.setDate(d.getDate() + 1); } return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); };
+const nextDuty = (school) => { const t = new Date(); const ti = t.getFullYear() + "-" + String(t.getMonth() + 1).padStart(2, "0") + "-" + String(t.getDate()).padStart(2, "0"); return dutyIso(school, ti); };
+window.scrollTo = (x, y) => { const m = document.getElementById("view"); if (m) m.scrollTop = typeof x === "object" ? (x.top || 0) : (y || 0); };
 const OBS = { name: "Mohamed Saber Ramadan", role: "Academic Director", ar: "محمد صابر رمضان – المدير الأكاديمي" };
 const st = { school: "amjad", view: "home", data: {}, period: {}, teacher: null, emails: {}, visits: [], V: null, W: null, msg: {}, pdf: null, cfg: {} };
 try { st.cfg = JSON.parse(localStorage.getItem("nabd.cfg") || "{}"); } catch (e) { }
@@ -267,7 +274,7 @@ function autoTool(V) {
 function newVisit(name) {
   const d = st.data[st.school]; const t = d.teachers.find(x => x.name === name);
   st.V = { id: "v" + Date.now(), school: st.school, teacher: name, mode: "inperson", toolId: "ip_en", week: d.current, date: iso(new Date()), period: "", grade: (t.classes || "").split(",")[0].trim(), topic: "", extra: {},
-    data: { ratings: {}, ev: {}, notes: {}, focus: [], pre: {}, voice: [], voiceText: "", debrief: {} }, followUp: iso(new Date(Date.now() + 14 * 864e5)), plan: null, tracker: { s: "", a: "", p: "" }, step: 0, done: {} };
+    data: { ratings: {}, ev: {}, notes: {}, focus: [], pre: {}, voice: [], voiceText: "", debrief: {} }, followUp: dutyIso(st.school, iso(new Date(Date.now() + 14 * 864e5))), plan: null, tracker: { s: "", a: "", p: "" }, step: 0, done: {} };
   autoSession(st.V); autoTool(st.V); st.pdf = null; st.pdfErr = 0; st.msg = {}; st.view = "visit"; save(); render();
 }
 function tool(V) { return TOOLS[V.toolId]; }
@@ -728,7 +735,7 @@ function newMeeting(src) {
     visitScore: walk ? (() => { const r = Object.values(src.data.ratings).filter(x => x > 0); return r.length ? Math.round(100 * r.filter(x => x === 3).length / r.length) + "% of look-fors seen" : ""; })() : (sm && sm.mean != null ? sm.mean.toFixed(2) + "/4" + (sm.cells && sm.cells[2] ? " · " + sm.cells[2][1] : "") : ""),
     strengths: walk ? (db.praise || "") : (db.strengths || ""), priorities: walk ? (db.next || "") : (db.priorities || ""),
     startedAt: Date.now(), reflection: [REFLECT[L][0], REFLECT[L][4]], tipsAll: tips, tips: tips.slice(0, 3), actions: acts, actSel: acts.map((_, i) => i), support,
-    followUp: src.followUp || addDays(iso(new Date()), 14), sig: null, declined: false, done: {}, actionPlan: (src.tracker && src.tracker.p) || "" };
+    followUp: src.followUp || dutyIso(src.school, addDays(iso(new Date()), 14)), sig: null, declined: false, done: {}, actionPlan: (src.tracker && src.tracker.p) || "" };
   st.mpdf = null; st.msg = {}; st.view = "meeting"; save(); render(); window.scrollTo(0, 0);
 }
 function meetingTexts(M) {
@@ -923,7 +930,7 @@ async function makePlan(quiet) {
   const low = rated.slice().sort((a, b) => a.v - b.v)[0], high = rated.slice().sort((a, b) => b.v - a.v)[0];
   const tl = THEMES[map[low.k]] || THEMES.strategies, th = THEMES[map[high.k]] || THEMES.strategies;
   const area = pickFrom(d.opts.a, tl.area), strength = pickFrom(d.opts.s, th.strength), action = pickFrom(d.opts.p, tl.action);
-  const fdays = low.v <= 1 ? 7 : 14; V.followUp = iso(new Date(Date.now() + fdays * 864e5));
+  const fdays = low.v <= 1 ? 7 : 14; V.followUp = dutyIso(V.school, iso(new Date(Date.now() + fdays * 864e5)));
   const goal = `By ${nice(V.followUp)}, show consistent practice in "${low.title}" so that it is observed at ${T.kind === "rubric" ? "level 3 or above" : "C (consistent) or S (strong)"} in the follow-up visit.`;
   const ar = /arab/i.test(t.lang || "");
   const lowAr = low.title, hiAr = high.title;
@@ -1042,13 +1049,13 @@ function renderNow() {
 setInterval(() => { if (st.view === "now" && !st.nowAt && !document.querySelector("details[open]")) render(); }, 60000);
 
 /* ---------- visit plan (home) ---------- */
-async function loadPlan(k) { try { st.plan = st.plan || {}; st.plan[k] = await api("visitPlan", { school: k }); if (st.view === "home" && st.school === k) render(); } catch (e) { st.plan = st.plan || {}; st.plan[k] = { error: oldApi(e) }; } }
+async function loadPlan(k) { try { st.plan = st.plan || {}; st.plan[k] = await api("visitPlan", { school: k, date: nextDuty(k) }); if (st.view === "home" && st.school === k) render(); } catch (e) { st.plan = st.plan || {}; st.plan[k] = { error: oldApi(e) }; } }
 function homeExtras() {
   const k = st.school; const p = (st.plan || {})[k]; const d = st.data[k] || {};
   const tools = `<div class="chips" style="margin:8px 0"><button class="chip" data-act="gonow">🔴 Happening now</button><button class="chip" data-act="gorep" data-v="dept">🏛️ Departments</button><button class="chip" data-act="gorep" data-v="mgmt">📋 Weekly report</button><button class="chip" data-act="gorep" data-v="month">🗓️ Monthly reports</button></div>`;
   const plan = !p ? `<div class="card"><h2 style="margin-top:0">📅 Today's visit plan</h2><p class="mut small">Working out who to visit today…</p></div>`
-    : p.error ? "" : `<div class="card"><h2 style="margin-top:0">📅 Today's visit plan</h2>${p.items.length ? p.items.map((x, i) => `<div class="item" style="cursor:default"><div><b${dir(x.teacher)}>${i + 1}. ${esc(x.teacher)}</b><div class="small mut">P${esc(x.lesson.period)} · ${esc(String(x.lesson.time).replace(/\s/g, ""))} · ${esc(x.lesson.cls)} · ${esc(x.lesson.subject)}</div><div class="small" style="color:var(--teal2)">${esc(x.why.join(" · "))}</div></div><div class="row" style="gap:6px;flex-wrap:nowrap"><button class="chip" data-act="startvisit" data-t="${esc(x.teacher)}">Visit</button><button class="chip" data-act="startwalk" data-t="${esc(x.teacher)}">Walk</button></div></div>`).join("") : `<p class="mut">No more lessons in the timetable today.</p>`}
-      ${p.followups && p.followups.length ? `<p class="small"><b>Follow-ups due:</b> ${p.followups.map(f => esc(f.teacher)).join(" · ")}</p>` : ""}<p class="small mut">Ranked by days since the last visit, follow-ups due, last week's result and recent warnings. You also get this plan by email at 6 am.</p></div>`;
+    : p.error ? "" : `<div class="card"><h2 style="margin-top:0">📅 ${p.date && p.date !== todayIso() ? "Visit plan for " + esc(nice(p.date)) : "Today's visit plan"}</h2>${p.date && p.date !== todayIso() ? `<p class="small mut" style="margin-top:-6px">Today is not an ${esc(SCHOOLS[k].short)} day (${k === "amjad" ? "Mon · Tue" : "Sun · Wed · Thu"}), so this is the plan for your next day there.</p>` : ""}${p.items.length ? p.items.map((x, i) => `<div class="item" style="cursor:default"><div><b${dir(x.teacher)}>${i + 1}. ${esc(x.teacher)}</b><div class="small mut">P${esc(x.lesson.period)} · ${esc(String(x.lesson.time).replace(/\s/g, ""))} · ${esc(x.lesson.cls)} · ${esc(x.lesson.subject)}</div><div class="small" style="color:var(--teal2)">${esc(x.why.join(" · "))}</div></div><div class="row" style="gap:6px;flex-wrap:nowrap"><button class="chip" data-act="startvisit" data-t="${esc(x.teacher)}">Visit</button><button class="chip" data-act="startwalk" data-t="${esc(x.teacher)}">Walk</button></div></div>`).join("") : `<p class="mut">No more lessons in the timetable today.</p>`}
+      ${p.followups && p.followups.length ? `<p class="small"><b>Follow-ups due:</b> ${p.followups.map(f => esc(f.teacher)).join(" · ")}</p>` : ""}<p class="small mut">Ranked by days since the last visit, follow-ups due, last week's result and recent warnings. Each school-day morning at 6 am you get the plan for that day's school by email.</p></div>`;
   const anchor = view.querySelector(".kpis"); if (anchor) anchor.insertAdjacentHTML("beforebegin", tools + plan);
 }
 
@@ -1347,7 +1354,7 @@ view.addEventListener("click", async e => {
     else if (a === "mclose") { st.M = null; st.view = "home"; st.msg = {}; save(); render(); }
     else if (a === "mref" || a === "mtip" || a === "msup") { const M = st.M; const arr = a === "mref" ? M.reflection : a === "mtip" ? M.tips : M.support; const v = b.dataset.v; const i = arr.indexOf(v); i < 0 ? arr.push(v) : arr.splice(i, 1); save(); render(); }
     else if (a === "mact") { const M = st.M; const i = +b.dataset.i; const k = M.actSel.indexOf(i); k < 0 ? M.actSel.push(i) : M.actSel.splice(k, 1); M.actSel.sort(); save(); render(); }
-    else if (a === "mfu") { st.M.followUp = addDays(st.M.date, +b.dataset.v); save(); render(); }
+    else if (a === "mfu") { st.M.followUp = dutyIso(st.M.school, addDays(st.M.date, +b.dataset.v)); save(); render(); }
     else if (a === "msigclear") { st.M.sig = null; st.M.declined = false; save(); render(); }
     else if (a === "mdecl") { st.M.declined = !st.M.declined; if (st.M.declined) st.M.sig = null; save(); render(); }
     else if (a === "mfinish") { const M = st.M;
@@ -1448,6 +1455,7 @@ if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catc
 function boot() {
   try { st.V = JSON.parse(localStorage.getItem("nabd.V") || "null"); st.W = JSON.parse(localStorage.getItem("nabd.W") || "null"); st.M = JSON.parse(localStorage.getItem("nabd.M") || "null"); } catch (e) { }
   if (!ready()) { render(); return; }
+  st.school = schoolOfDay() || st.school;
   if (st.V) st.school = st.V.school;
   if (st.M && !(st.M.done && st.M.done.tracker && st.M.done.email)) { st.school = st.M.school; st.view = "meeting"; }
   loadSchool(st.school); loadVisits();

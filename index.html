@@ -143,12 +143,20 @@ h1{font-size:26px}
 .toggle button{border-radius:18px;background:var(--bg)}
 .scale button{border-radius:12px;background:var(--bg)}
 .ring b{background:var(--card)}
+
+/* fixed app shell: header and tab bar stay put, only the page scrolls */
+html,body{height:100%}
+body{display:flex;flex-direction:column;height:100vh;height:100dvh;overflow:hidden}
+.top{position:relative;flex:none}
+main{flex:1 1 auto;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;max-width:none;width:100%;margin:0;padding:14px max(16px,calc((100% - 760px)/2)) 24px}
+.tabs{position:relative;flex:none;bottom:auto}
+.brand,.brand>.row{flex-wrap:nowrap}.brand>.row:first-child{min-width:0;flex:1}.brand>.row:first-child>div{min-width:0}.brand b{font-size:17px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.brand small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 </style>
 </head>
 <body>
 <header class="top">
   <div class="brand">
-    <div class="row" style="gap:12px"><img id="me" src="me.jpg" alt="Mohamed Saber Ramadan" class="avatar"><div><small id="greet">Welcome</small><b>Mr. Mohamed Saber</b><small class="role">Academic Director · Nabd</small></div></div>
+    <div class="row" style="gap:12px"><img id="me" src="me.jpg" alt="Mohamed Saber Ramadan" class="avatar"><div><small id="greet">Welcome</small><b>Mohamed Saber Ramadan</b><small class="role">Academic Director · Nabd</small></div></div>
     <div class="row" style="gap:8px"><img src="msc.png" alt="Al-Motaqadimah Schools Company" class="msc"><button id="gear" aria-label="Settings" class="gear"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button></div>
   </div>
   <div class="seg" role="group" aria-label="School">
