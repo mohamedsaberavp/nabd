@@ -248,7 +248,8 @@ const WDL = { Sun: "Sunday", Mon: "Monday", Tue: "Tuesday", Wed: "Wednesday", Th
 const dayOf = iso => WD[new Date(iso + "T12:00:00").getDay()];
 function sessions(V) { const d = st.data[V.school]; if (!d || !d.tt || !V.date) return []; const wd = dayOf(V.date); return d.tt.filter(x => x.teacher === V.teacher && x.day === wd).sort((a, b) => +a.period - +b.period); }
 function weekFor(d, iso) { const dt = new Date(iso + "T12:00:00"); const w = d.weeks.find(w => dt >= w.start && dt < new Date(w.start.getTime() + 7 * 864e5)); return w && w.code; }
-function useSession(V, x) { V.session = x.day + x.period; V.period = `Period ${x.period} \u00b7 ${x.time}`; V.grade = x.cls; V.subject = x.subject; }
+function useSession(V, x) { V.session = x.day + x.period; V.period = `Period ${x.period} \u00b7 ${x.time}`; V.grade = x.cls; V.subject = x.subject;
+  if (/^\s*(grade\s*)?[456](?!\d)/i.test(String(x.cls || ""))) { if (V.toolId === "walk") { if (!V.theme) V.theme = "online"; } else if (!V.modeManual) V.mode = "online"; } else if (V.toolId !== "walk" && V.mode === "online" && !V.modeManual) V.mode = "inperson"; }
 function autoSession(V) {
   const d = st.data[V.school]; const w = d && weekFor(d, V.date); if (w) V.week = w;
   const list = sessions(V); V.session = "";
@@ -1282,7 +1283,7 @@ view.addEventListener("click", async e => {
 
 /* ===================== Update 13 ===================== */
 const AUTO_LIST = [
-  ["notify", "Visit notice to the teacher", "6 pm the day before each planned class visit", "the teacher"],
+  ["notify", "Visit notice + focus areas to the teacher", "1:30 pm the day before each official class visit", "the teacher"],
   ["morning", "Your visit plan", "6 am every school day (that day's school)", "you"],
   ["pd", "PD session reminder", "5 pm the day before a PD session", "teachers in the session"],
   ["coord", "Visit summary to the coordinator", "Right after you send a visit or walkthrough", "the department coordinator"],
@@ -1302,7 +1303,7 @@ const PTYPE = t => t === "Class visit" ? "🏫 Visit" : "🚶 Follow-up";
 function renderMPlan(d) {
   const P = (st.mplan || {})[st.school];
   const top = `<button class="chip" data-act="gotab" data-v="more">← More</button><h1>Monthly visit plan · ${esc(SCHOOLS[st.school].short)}</h1>
-  <p class="mut small">Your days here: ${st.school === "amjad" ? "Monday and Tuesday" : "Sunday, Wednesday and Thursday"} · at most 2 visits and 2 follow-ups a day · every teacher at least one visit a month · teachers with low results get a visit and two follow-ups. Teachers get an email at 6 pm the day before a visit.</p>`;
+  <p class="mut small">Your days here: ${st.school === "amjad" ? "Monday and Tuesday" : "Sunday, Wednesday and Thursday"} · at most 2 visits and 2 follow-ups a day · every teacher at least one visit a month · teachers with low results get a visit and two follow-ups. Teachers get an email at 1:30 pm the day before a visit, with the details and the focus areas.</p>`;
   if (!P || P.loading) { view.innerHTML = top + `<div class="loading">Building the plan…</div>`; if (!P) loadMPlan(); return; }
   if (P.error) { view.innerHTML = top + `<div class="status err">${esc(P.error)}</div>`; return; }
   const S = P.stats; const need = S.teachers - S.covered; const by = {};
@@ -1374,7 +1375,7 @@ view.addEventListener("click", async e => {
     else if (a === "startvisit") newVisit(b.dataset.t);
     else if (a === "startwalk") newWalk(b.dataset.t);
     else if (a === "saveemail") { await saveEmail(b.dataset.k, $("#em").value); st.msg.email = "Saved."; render(); }
-    else if (a === "mode") { V.mode = b.dataset.v; V.toolManual = false; autoTool(V); V.data.ratings = {}; V.data.ev = {}; V.plan = null; save(); render(); }
+    else if (a === "mode") { V.mode = b.dataset.v; V.modeManual = true; V.toolManual = false; autoTool(V); V.data.ratings = {}; V.data.ev = {}; V.plan = null; save(); render(); }
     else if (a === "tool") { V.toolId = b.dataset.v; V.toolManual = true; V.data.ratings = {}; V.data.ev = {}; V.plan = null; save(); render(); }
     else if (a === "note") { st.noteOpen = st.noteOpen || {}; st.noteOpen[b.dataset.k] = !st.noteOpen[b.dataset.k]; render(); const ta = document.querySelector(`textarea[data-bind="data.notes.${b.dataset.k}"]`); if (ta) ta.focus(); }
     else if (a === "rate") { const k = b.dataset.k, v = +b.dataset.v; V.data.ratings[k] = V.data.ratings[k] === v ? undefined : v; save(); render(); }
