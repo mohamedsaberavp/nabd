@@ -1224,8 +1224,38 @@ function startMic(b) {
   try { recog.start(); } catch (e) { recog = null; }
 }
 
+/* ---------- next-task bar + phone alerts while Nabd is open ---------- */
+function todayTasks() {
+  const k = schoolOfDay(); if (!k) return []; const p = (st.plan || {})[k]; if (!p || !p.planned || p.date !== todayIso()) return [];
+  return p.planned.filter(r => r.status !== "Done").map(r => ({ r, k, rg: rangeOf(r) })).filter(x => x.rg).sort((a, b) => a.rg[0] - b.rg[0]);
+}
+function nextTaskBar() {
+  const n = new Date(); const m = n.getHours() * 60 + n.getMinutes();
+  const T = todayTasks().filter(x => x.rg[1] > m); if (!T.length) return "";
+  const x = T[0]; const now = x.rg[0] <= m; const mins = now ? x.rg[1] - m : x.rg[0] - m;
+  const what = x.r.type === "Class visit" ? "Visit" : "Follow-up walkthrough";
+  const perm = "Notification" in window && Notification.permission === "default" ? `<button class="chip sm" data-act="alerton">🔔 Alerts</button>` : "";
+  return `<div id="nextbar" class="card" style="background:var(--ink);color:var(--bg);padding:10px 14px;margin-bottom:12px;display:flex;align-items:center;gap:10px;justify-content:space-between">
+    <div data-act="${x.r.type === "Class visit" ? "startvisit2" : "startwalk2"}" data-k="${x.k}" data-t="${esc(x.r.teacher)}" style="cursor:pointer;min-width:0"><div class="small" style="opacity:.8">${now ? "⏳ Now · ends in " + mins + " min" : "⏰ Next · in " + (mins >= 60 ? Math.floor(mins / 60) + " h " + (mins % 60) + " min" : mins + " min")} · ${T.length} left today</div>
+    <b${dir(x.r.teacher)}>${what}: ${esc(x.r.teacher)}</b><div class="small" style="opacity:.8">P${esc(x.r.period)} · ${esc(String(x.r.time).replace(/\s/g, ""))} · ${esc(x.r.cls)}${x.k !== st.school ? " · " + esc(SCHOOLS[x.k].short) : ""}</div></div>
+    <div class="row" style="gap:6px;flex-wrap:nowrap">${perm}<span style="font-size:22px">›</span></div></div>`;
+}
+const alerted = {};
+setInterval(() => {
+  const n = new Date(); const m = n.getHours() * 60 + n.getMinutes();
+  todayTasks().forEach(x => { const left = x.rg[0] - m; const key = x.r.date + x.r.teacher + x.r.type;
+    if (left <= 10 && left >= 0 && !alerted[key] && "Notification" in window && Notification.permission === "granted" && navigator.serviceWorker) {
+      alerted[key] = 1; navigator.serviceWorker.ready.then(reg => reg.showNotification((x.r.type === "Class visit" ? "Visit" : "Follow-up walkthrough") + " in " + left + " min", { body: x.r.teacher + " · P" + x.r.period + " · " + x.r.cls, icon: "msc.png", tag: key })).catch(() => { }); } });
+  if (["home", "now", "teachers", "more"].includes(st.view)) { const b = document.getElementById("nextbar"); if (b) b.outerHTML = nextTaskBar(); }
+}, 60000);
+view.addEventListener("click", async e => {
+  const b = e.target.closest("[data-act]"); if (!b) return; const a = b.dataset.act;
+  if (a === "alerton") { e.stopPropagation(); try { await Notification.requestPermission(); } catch (x) { } render(); }
+  else if (a === "startvisit2" || a === "startwalk2") { if (b.dataset.k !== st.school) { st.school = b.dataset.k; header(); } a === "startvisit2" ? newVisit(b.dataset.t) : newWalk(b.dataset.t); }
+});
 /* ---------- hooks ---------- */
 function afterRender() {
+  if (["home", "now", "teachers", "more"].includes(st.view)) { const nb = nextTaskBar(); if (nb && !document.getElementById("nextbar")) view.insertAdjacentHTML("afterbegin", nb); }
   if (st.view === "visit" && st.V && st.V.step === 1 && !document.getElementById("svcard")) { const bs = view.querySelectorAll(".btns"); const last = bs[bs.length - 1]; if (last) last.insertAdjacentHTML("beforebegin", svCard(st.V)); }
   const fin = st.view === "visit" && st.V && st.V.step === 3 ? st.V : st.view === "walk" && st.W && st.W.step === 1 ? st.W : null;
   if (fin && st.data[fin.school] && !document.getElementById("cocard")) view.insertAdjacentHTML("beforeend", coordCard(fin));
@@ -1283,6 +1313,7 @@ view.addEventListener("click", async e => {
 
 /* ===================== Update 13 ===================== */
 const AUTO_LIST = [
+  ["calendar", "Reminders in your Google Calendar", "Phone alert 15 and 5 minutes before each planned visit or follow-up", "you"],
   ["notify", "Visit notice + focus areas to the teacher", "1:30 pm the day before each official class visit", "the teacher"],
   ["morning", "Your visit plan", "6 am every school day (that day's school)", "you"],
   ["pd", "PD session reminder", "5 pm the day before a PD session", "teachers in the session"],
