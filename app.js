@@ -63,7 +63,7 @@ async function loadSchool(k) {
     const old = cacheGet(k); if (old && old.R && old.R.extra && !R.extra) R.extra = old.R.extra;
     applyLoad(k, R, new Date()); cacheSet(k, { R, at: Date.now() }); render(); loadPlan(k);
     api("extra", { school: k }).then(X => { R.extra = X; cacheSet(k, { R, at: Date.now() }); const d = st.data[k]; if (!d || !X || X.error) return;
-      Object.assign(d, { ranks: X.ranks || null, badges: X.badges || {}, coords: X.coords || {}, recips: X.recips || "", me: X.me || "" }); if (X.results) { st.results = st.results || {}; st.results[k] = X.results; } if (st.school === k && /home|profile|rank|coords/.test(st.view)) render(); }).catch(() => { });
+      Object.assign(d, { ranks: X.ranks || null, badges: X.badges || {}, coords: X.coords || {}, recips: X.recips || "", me: X.me || "", auto: X.auto || null }); if (X.results) { st.results = st.results || {}; st.results[k] = X.results; } if (st.school === k && /home|profile|rank|coords/.test(st.view)) render(); }).catch(() => { });
   } catch (e) { if (st.data[k] && st.data[k].teachers) { st.data[k].loading = false; st.data[k].stale = errText(e); render(); } else { st.data[k] = { loading: false, error: errText(e) }; render(); } }
 }
 function applyLoad(k, R, at) {
@@ -82,7 +82,7 @@ function applyLoad(k, R, at) {
     const classera = cl.filter(r => r[0] && r[1]).map(r => ({ week: r[0], teacher: r[1], periods: num(r[3]), preps: num(r[4]) }));
     const vlog = log.filter(r => r[0]).map(r => ({ date: r[0], week: r[1], teacher: r[2], subject: r[3], type: r[4], tool: r[5], score: r[6], score5: r[7], strength: r[8], area: r[9], action: r[10], follow: r[11], sent: r[12] }));
     const tt = (R.timetable || []).filter(r => r[0] && r[2]).map(r => ({ teacher: r[0], day: r[2], period: String(r[3]), time: r[4] || "", subject: r[5] || "", cls: r[6] || "" }));
-    st.data[k] = { loading: false, teachers, weeks, weekMap, rows, current: cur && cur.code, classera, vlog, tt, emailList, pd: R.pd || null, tom: R.tom || [], ranks: (R.extra || {}).ranks || null, badges: (R.extra || {}).badges || {}, coords: (R.extra || {}).coords || {}, recips: (R.extra || {}).recips || "", me: (R.extra || {}).me || "",
+    st.data[k] = { loading: false, teachers, weeks, weekMap, rows, current: cur && cur.code, classera, vlog, tt, emailList, pd: R.pd || null, tom: R.tom || [], ranks: (R.extra || {}).ranks || null, auto: (R.extra || {}).auto || null, badges: (R.extra || {}).badges || {}, coords: (R.extra || {}).coords || {}, recips: (R.extra || {}).recips || "", me: (R.extra || {}).me || "",
       opts: { s: opt.map(r => r[0]).filter(Boolean), a: opt.map(r => r[1]).filter(Boolean), p: opt.map(r => r[2]).filter(Boolean) }, at: at || new Date() };
     if (!st.period[k] && cur) st.period[k] = { month: cur.month, week: "all" };
     if ((R.extra || {}).results) { st.results = st.results || {}; st.results[k] = R.extra.results; }
@@ -112,7 +112,7 @@ function monthVisits(d, name, month) {
 /* ---------- views ---------- */
 function header() {
   document.querySelectorAll(".seg button").forEach(b => b.setAttribute("aria-pressed", b.dataset.school === st.school));
-  const tab = ({ profile: "teachers", rank: "teachers", pd: "more", reports: "more", coords: "more", history: "more", settings: "more" })[st.view] || st.view;
+  const tab = ({ profile: "teachers", rank: "teachers", auto: "more", mplan: "more", pd: "more", reports: "more", coords: "more", history: "more", settings: "more" })[st.view] || st.view;
   document.querySelectorAll(".tabs button").forEach(b => b.dataset.v === tab ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current"));
   document.documentElement.style.setProperty("--acc", SCHOOLS[st.school].acc);
   const gr = document.getElementById("greet"); if (gr) { const h = new Date().getHours(); gr.textContent = h < 12 ? "Good morning · صباح الخير" : h < 17 ? "Good afternoon · مساء الخير" : "Good evening · مساء الخير"; }
@@ -134,6 +134,8 @@ function renderCore() {
   if (st.view === "more") return renderMore();
   if (st.view === "reports") return renderReports(d);
   if (st.view === "coords") return renderCoords(d);
+  if (st.view === "auto") return renderAuto(d);
+  if (st.view === "mplan") return renderMPlan(d);
   if (st.view === "rank" && st.teacher) return renderRank(d);
   if (st.view === "teachers") return renderTeachers(d);
   if (st.view === "sweep") return renderSweep(d);
@@ -456,6 +458,14 @@ const WALK_THEMES = {
     ["ca3", "R", "Grades entered on Classera", "رصد الدرجات على كلاسيرا", ["grades were entered on Classera on time", "enter grades on Classera on time after each assessment"], ["رصد الدرجات في وقتها", "رصد الدرجات على كلاسيرا في وقتها بعد كل تقييم"]],
     ["ca4", "K", "Technology used in the lesson", "توظيف التقنية في الحصة", ["technology was used well in the lesson", "use Classera or another digital tool for one task in each lesson"], ["توظيف التقنية في الحصة", "توظيف كلاسيرا أو أداة رقمية في مهمة واحدة على الأقل في كل حصة"]],
     ["ca5", null, "Attendance recorded on time", "رصد الحضور في الوقت", ["attendance was recorded on time", "record attendance on Classera in the first minutes of the lesson"], ["رصد الحضور في وقته", "رصد الحضور على كلاسيرا في الدقائق الأولى من الحصة"]]] },
+  online: { en: "Online students (hybrid lesson)", ar: "الطلاب عن بُعد (حصة مدمجة)", items: [
+    ["on1", "K", "Camera and sound: home students see the board and hear clearly", "الكاميرا والصوت: يرى الطلاب في المنزل السبورة ويسمعون بوضوح", ["home students could see the board and hear the teacher clearly", "set up the camera and microphone so home students see the board and hear clearly"], ["وضوح الصورة والصوت للطلاب في المنزل", "ضبط الكاميرا والميكروفون ليرى الطلاب في المنزل السبورة ويسمعوا بوضوح"]],
+    ["on2", "M", "Session started on time; attendance of home students taken", "بدء الحصة في موعدها ورصد حضور الطلاب عن بُعد", ["the session started on time and online attendance was taken", "open the session on time and record the attendance of home students"], ["الانضباط في بدء الحصة ورصد الحضور عن بُعد", "فتح الحصة في موعدها ورصد حضور الطلاب في المنزل"]],
+    ["on3", "I", "Home students included: named questions, chat, turns to speak", "إشراك الطلاب عن بُعد: أسئلة بالاسم ودردشة وفرص للحديث", ["home students were included with named questions and turns to speak", "ask home students by name and give them regular turns to answer"], ["إشراك الطلاب في المنزل بفاعلية", "توجيه أسئلة للطلاب في المنزل بأسمائهم ومنحهم فرصًا منتظمة للإجابة"]],
+    ["on4", "L", "Understanding of home students checked (poll, chat, quick quiz)", "التحقق من فهم الطلاب عن بُعد (تصويت، دردشة، اختبار سريع)", ["the understanding of home students was checked", "use a poll, chat answer or quick quiz to check home students' understanding"], ["التحقق من فهم الطلاب عن بُعد", "استخدام تصويت أو إجابة في الدردشة أو اختبار سريع للتحقق من فهم الطلاب في المنزل"]],
+    ["on5", "F", "Materials and tasks shared on Classera for home students", "مشاركة المواد والمهام على كلاسيرا للطلاب عن بُعد", ["materials and tasks were shared on Classera", "share the lesson materials and tasks on Classera before the lesson"], ["مشاركة المواد والمهام على المنصة", "مشاركة مواد الدرس ومهامه على كلاسيرا قبل الحصة"]],
+    ["on6", "N", "Fair attention between the class and the home students", "توازن الاهتمام بين طلاب الفصل والطلاب عن بُعد", ["attention was balanced between the class and home students", "plan regular moments to turn to the home students during the lesson"], ["التوازن بين طلاب الفصل والطلاب عن بُعد", "تخطيط لحظات منتظمة للتوجه إلى الطلاب في المنزل خلال الحصة"]],
+    ["on7", null, "Technical problems handled quickly without losing learning time", "معالجة المشكلات التقنية بسرعة دون هدر وقت التعلم", ["technical problems were handled quickly", "prepare a quick plan B for sound, screen or connection problems"], ["سرعة معالجة المشكلات التقنية", "إعداد خطة بديلة سريعة لمشكلات الصوت أو الشاشة أو الاتصال"]]] },
   fourm: { en: "4M philosophy", ar: "فلسفة 4M", items: [
     ["m1", "L", "Teacher – how does he teach?", "المعلم – كيف يعلّم؟", ["clear teaching, modelling and questioning", "model the skill step by step and use questions that check understanding"], ["وضوح الشرح والنمذجة والأسئلة", "نمذجة المهارة خطوة بخطوة وطرح أسئلة تتحقق من الفهم"]],
     ["m2", "I", "Learner – how does he learn?", "المتعلم – كيف يتعلم؟", ["students were actively learning and showed progress", "plan a task in which every student practises and shows progress"], ["تعلم الطلاب النشط وتقدمهم", "تخطيط مهمة يمارس فيها كل طالب التعلم ويُظهر تقدمه"]],
@@ -1064,15 +1074,17 @@ function homeExtras() {
   const k = st.school; const p = (st.plan || {})[k]; const d = st.data[k] || {};
   const tools = `<div class="chips" style="margin:8px 0"><button class="chip" data-act="gonow">🔴 Happening now</button><button class="chip" data-act="gorep" data-v="dept">🏛️ Departments</button><button class="chip" data-act="gorep" data-v="mgmt">📋 Weekly report</button><button class="chip" data-act="gorep" data-v="month">🗓️ Monthly reports</button></div>`;
   const plan = !p ? `<div class="card"><h2 style="margin-top:0">📅 Today's visit plan</h2><p class="mut small">Working out who to visit today…</p></div>`
-    : p.error ? "" : `<div class="card"><h2 style="margin-top:0">📅 ${p.date && p.date !== todayIso() ? "Visit plan for " + esc(nice(p.date)) : "Today's visit plan"}</h2>${p.date && p.date !== todayIso() ? `<p class="small mut" style="margin-top:-6px">Today is not an ${esc(SCHOOLS[k].short)} day (${k === "amjad" ? "Mon · Tue" : "Sun · Wed · Thu"}), so this is the plan for your next day there.</p>` : ""}${p.items.length ? p.items.map((x, i) => `<div class="item" style="cursor:default"><div><b${dir(x.teacher)}>${i + 1}. ${esc(x.teacher)}</b><div class="small mut">P${esc(x.lesson.period)} · ${esc(String(x.lesson.time).replace(/\s/g, ""))} · ${esc(x.lesson.cls)} · ${esc(x.lesson.subject)}</div><div class="small" style="color:var(--teal2)">${esc(x.why.join(" · "))}</div></div><div class="row" style="gap:6px;flex-wrap:nowrap"><button class="chip" data-act="startvisit" data-t="${esc(x.teacher)}">Visit</button><button class="chip" data-act="startwalk" data-t="${esc(x.teacher)}">Walk</button></div></div>`).join("") : `<p class="mut">No more lessons in the timetable today.</p>`}
+    : p.error ? "" : p.off ? `<div class="card"><h2 style="margin-top:0">📅 No class visits ${p.date === todayIso() ? "today" : "on " + esc(nice(p.date))}</h2><p class="mut">${esc(p.off.en)} · ${esc(nice(p.off.from))} – ${esc(nice(p.off.to))} (academic calendar).</p></div>` : `<div class="card"><h2 style="margin-top:0">📅 ${p.date && p.date !== todayIso() ? "Visit plan for " + esc(nice(p.date)) : "Today's visit plan"}</h2>${p.date && p.date !== todayIso() ? `<p class="small mut" style="margin-top:-6px">Today is not an ${esc(SCHOOLS[k].short)} day (${k === "amjad" ? "Mon · Tue" : "Sun · Wed · Thu"}), so this is the plan for your next day there.</p>` : ""}${p.items.length ? p.items.map((x, i) => `<div class="item" style="cursor:default"><div><b${dir(x.teacher)}>${i + 1}. ${esc(x.teacher)}</b><div class="small mut">P${esc(x.lesson.period)} · ${esc(String(x.lesson.time).replace(/\s/g, ""))} · ${esc(x.lesson.cls)} · ${esc(x.lesson.subject)}</div><div class="small" style="color:var(--teal2)">${esc(x.why.join(" · "))}</div></div><div class="row" style="gap:6px;flex-wrap:nowrap"><button class="chip" data-act="startvisit" data-t="${esc(x.teacher)}">Visit</button><button class="chip" data-act="startwalk" data-t="${esc(x.teacher)}">Walk</button></div></div>`).join("") : `<p class="mut">No more lessons in the timetable today.</p>`}
       ${p.followups && p.followups.length ? `<p class="small"><b>Follow-ups due:</b> ${p.followups.map(f => esc(f.teacher)).join(" · ")}</p>` : ""}<p class="small mut">Ranked by days since the last visit, follow-ups due, last week's result and recent warnings. Each school-day morning at 6 am you get the plan for that day's school by email.</p></div>`;
-  const anchor = view.querySelector(".kpis"); if (anchor) anchor.insertAdjacentHTML("beforebegin", tools + plan);
+  const anchor = view.querySelector(".kpis"); if (anchor) anchor.insertAdjacentHTML("beforebegin", tools + plannedCard() + plan);
 }
 
 /* ---------- More ---------- */
 function renderMore() {
   view.innerHTML = `<h1>More</h1>
   <div class="card">
+  <div class="item" data-act="gotab" data-v="mplan"><div><b>📆 Monthly visit plan</b><div class="small mut">Every teacher visited each month · max 2 a day</div></div><span>›</span></div>
+  <div class="item" data-act="gotab" data-v="auto"><div><b>✉️ Automatic emails</b><div class="small mut">What is sent, when, to whom · On/Off</div></div><span>›</span></div>
   <div class="item" data-act="gotab" data-v="pd"><div><b>🎓 Professional development</b><div class="small mut">Sessions, attendance and PD hours</div></div><span>›</span></div>
   <div class="item" data-act="gorep" data-v="dept"><div><b>🏛️ Department performance</b><div class="small mut">Weekly and monthly, with points</div></div><span>›</span></div>
   <div class="item" data-act="gorep" data-v="mgmt"><div><b>📋 Weekly management report</b><div class="small mut">For you and the branch principal</div></div><span>›</span></div>
@@ -1080,7 +1092,7 @@ function renderMore() {
   <div class="item" data-act="gotab" data-v="coords"><div><b>👥 Coordinators & report recipients</b><div class="small mut">Who gets visit summaries and reports</div></div><span>›</span></div>
   <div class="item" data-act="gohist"><div><b>🗂️ Visit history</b><div class="small mut">Reopen and resend any report</div></div><span>›</span></div>
   <div class="item" data-act="gotab" data-v="settings"><div><b>⚙️ Settings</b><div class="small mut">Apps Script link and PIN</div></div><span>›</span></div></div>
-  <p class="small mut">Automatic emails (after running setupDaily once): 6 am visit plan · Thursday 2 pm weekly + department reports and new badges · last Thursday of the month: monthly department report and every teacher's monthly report.</p>`;
+`;
 }
 
 /* ---------- Reports ---------- */
@@ -1266,6 +1278,59 @@ view.addEventListener("click", async e => {
     const k = /^r(email|pdf)|^m(prev|sendall)/.test(a) ? "rep" : /^rk/.test(a) ? "rk" : a === "remed" ? "remed" : a === "saverecips" ? "rc" : "rep";
     st.msg[k] = oldApi(x); st.msg[k + "Err"] = 1; render();
   }
+});
+
+/* ===================== Update 13 ===================== */
+const AUTO_LIST = [
+  ["notify", "Visit notice to the teacher", "6 pm the day before each planned class visit", "the teacher"],
+  ["morning", "Your visit plan", "6 am every school day (that day's school)", "you"],
+  ["pd", "PD session reminder", "5 pm the day before a PD session", "teachers in the session"],
+  ["coord", "Visit summary to the coordinator", "Right after you send a visit or walkthrough", "the department coordinator"],
+  ["weeklyMgmt", "Weekly management report", "Thursday 2 pm", "you + report recipients"],
+  ["weeklyDept", "Weekly department report", "Thursday 2 pm", "you + report recipients"],
+  ["badges", "New badges", "Thursday 2 pm, when earned", "the teacher"],
+  ["monthlyDept", "Monthly department report", "Last Thursday of the month", "you + report recipients"],
+  ["monthlyTeachers", "Monthly performance report + development plan", "Last Thursday of the month, until 24 June 2027", "every teacher"]];
+function renderAuto(d) {
+  const A = st.auto || d.auto || {};
+  view.innerHTML = `<button class="chip" data-act="gotab" data-v="more">← More</button><h1>Automatic emails</h1>
+  <p class="mut small">These go out by themselves from your Gmail. Turn any of them off here; the change applies to both schools.</p>
+  <div class="card">${AUTO_LIST.map(([k, t, w, to]) => `<div class="item" style="cursor:default;align-items:center"><div><b>${esc(t)}</b><div class="small mut">${esc(w)} · to ${esc(to)}</div></div><button class="chip" data-act="autotog" data-k="${k}" aria-pressed="${A[k] !== false}" style="min-width:4.2em">${A[k] !== false ? "On" : "Off"}</button></div>`).join("")}${msgBox("auto")}</div>
+  <p class="small mut">Report recipients are set in More → Coordinators & report recipients.</p>`;
+}
+const PTYPE = t => t === "Class visit" ? "🏫 Visit" : "🚶 Follow-up";
+function renderMPlan(d) {
+  const P = (st.mplan || {})[st.school];
+  const top = `<button class="chip" data-act="gotab" data-v="more">← More</button><h1>Monthly visit plan · ${esc(SCHOOLS[st.school].short)}</h1>
+  <p class="mut small">Your days here: ${st.school === "amjad" ? "Monday and Tuesday" : "Sunday, Wednesday and Thursday"} · at most 2 visits and 2 follow-ups a day · every teacher at least one visit a month · teachers with low results get a visit and two follow-ups. Teachers get an email at 6 pm the day before a visit.</p>`;
+  if (!P || P.loading) { view.innerHTML = top + `<div class="loading">Building the plan…</div>`; if (!P) loadMPlan(); return; }
+  if (P.error) { view.innerHTML = top + `<div class="status err">${esc(P.error)}</div>`; return; }
+  const S = P.stats; const need = S.teachers - S.covered; const by = {};
+  P.rows.forEach(r => (by[r.date] = by[r.date] || []).push(r));
+  const stCol = s => s === "Done" ? "var(--ok)" : s === "Missed" ? "var(--bad)" : s === "Notified" ? "var(--teal2)" : "var(--mut)";
+  view.innerHTML = top + `<div class="kpis"><div class="kpi"><b>${S.covered}/${S.teachers}</b><span>Teachers visited or planned</span></div><div class="kpi"><b>${S.visited}</b><span>Visited this month</span></div><div class="kpi"><b>${S.weak.length}</b><span>Need extra follow-up</span></div><div class="kpi"><b>${P.days.length}</b><span>School days left</span></div></div>
+  ${P.off && P.off.length ? `<div class="status">No visits planned during: ${esc(P.off.map(o => o.en + " (" + nice(o.from) + " – " + nice(o.to) + ")").join(" · "))}, from the academic calendar.</div>` : ""}
+  ${need > 0 ? `<div class="status err">${need} teacher(s) can't fit this month: ${esc(P.unplaced.filter(u => u.type === "Class visit").map(u => u.teacher).join(", "))}. ${P.days.length * 2 < S.teachers ? "With 2 visits a day there are only " + P.days.length * 2 + " visit slots left." : "They have no lessons on your days here, or every slot on those days is taken."}</div>` : `<div class="status ok">Every teacher has a visit this month.</div>`}
+  ${S.weak.length ? `<div class="card"><h2 style="margin-top:0">Extra follow-up</h2>${S.weak.map(w => `<div class="row small" style="justify-content:space-between"><b${dir(w.name)}>${esc(w.name)}</b><span class="mut">${esc(w.why.join(" · "))}</span></div>`).join("")}</div>` : ""}
+  ${Object.keys(by).map(dt => `<div class="card"><h2 style="margin-top:0">${esc(nice(dt))}${dt === todayIso() ? " · today" : ""}</h2>${by[dt].map(r => `<div class="item" style="cursor:default;align-items:center"><div><b${dir(r.teacher)}>${esc(r.teacher)}</b> <span class="tag">${PTYPE(r.type)}</span><div class="small mut">P${esc(r.period)} · ${esc(String(r.time).replace(/\s/g, ""))} · ${esc(r.cls)} · ${esc(r.subject)}</div><div class="small" style="color:${stCol(r.status)}">${esc(r.status)}${r.reason ? " · " + esc(r.reason) : ""}</div></div>${dt === todayIso() && r.status !== "Done" ? `<button class="chip" data-act="${r.type === "Class visit" ? "startvisit" : "startwalk"}" data-t="${esc(r.teacher)}">Start</button>` : ""}</div>`).join("")}</div>`).join("") || `<p class="mut">No visits left to plan this month.</p>`}
+  <div class="btns"><button class="btn alt" data-act="mprebuild">↻ Rebuild the plan</button></div>
+  <p class="small mut">The plan is saved in the “Visit Plan” tab of the teacher tracker and refreshes itself every morning: finished visits turn Done, and missed ones are moved to the next free day.</p>`;
+}
+async function loadMPlan(rebuild) {
+  const k = st.school; st.mplan = st.mplan || {}; st.mplan[k] = { loading: true }; render();
+  try { st.mplan[k] = await api("monthPlan", { school: k, rebuild: !!rebuild }); } catch (e) { st.mplan[k] = { error: oldApi(e) }; }
+  if (st.view === "mplan") render();
+}
+function plannedCard() {
+  const p = (st.plan || {})[st.school]; if (!p || !p.planned || !p.planned.length) return "";
+  return `<div class="card"><h2 style="margin-top:0">🗓️ Planned ${p.date && p.date !== todayIso() ? "for " + esc(nice(p.date)) : "today"}</h2>${p.planned.map(r => `<div class="item" style="cursor:default;align-items:center"><div><b${dir(r.teacher)}>${esc(r.teacher)}</b> <span class="tag">${PTYPE(r.type)}</span><div class="small mut">P${esc(r.period)} · ${esc(String(r.time).replace(/\s/g, ""))} · ${esc(r.cls)}${r.status === "Notified" ? " · teacher notified" : ""}</div></div>${r.status === "Done" ? `<span class="tag" style="color:var(--ok)">✓ Done</span>` : `<button class="chip" data-act="${r.type === "Class visit" ? "startvisit" : "startwalk"}" data-t="${esc(r.teacher)}">Start</button>`}</div>`).join("")}<div class="btns" style="margin-top:6px"><button class="btn alt" data-act="gotab" data-v="mplan">Open the monthly plan</button></div></div>`;
+}
+view.addEventListener("click", async e => {
+  const b = e.target.closest("[data-act]"); if (!b) return; const a = b.dataset.act;
+  if (a === "autotog") { const k = b.dataset.k; const A = st.auto = Object.assign({}, st.auto || (st.data[st.school] || {}).auto || {}); A[k] = A[k] === false; render();
+    try { st.auto = await api("setAuto", { key: k, on: A[k] }); st.msg.auto = "Saved."; st.msg.autoErr = 0; } catch (x) { st.msg.auto = oldApi(x); st.msg.autoErr = 1; } render(); }
+  else if (a === "mprebuild") loadMPlan(true);
+  else if (a === "gotab" && b.dataset.v === "mplan") loadMPlan();
 });
 
 /* ---------- events ---------- */
