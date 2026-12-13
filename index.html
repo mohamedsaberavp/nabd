@@ -151,6 +151,7 @@ body{display:flex;flex-direction:column;height:100vh;height:100dvh;overflow:hidd
 main{flex:1 1 auto;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;max-width:none;width:100%;margin:0;padding:14px max(16px,calc((100% - 760px)/2)) 24px}
 .tabs{position:relative;flex:none;bottom:auto}
 .brand,.brand>.row{flex-wrap:nowrap}.brand>.row:first-child{min-width:0;flex:1}.brand>.row:first-child>div{min-width:0}.brand b{font-size:17px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.brand small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tick{flex:0 0 auto;width:30px;height:30px;border-radius:50%;border:2px solid var(--line);background:transparent;color:#fff;font-weight:700;font-size:16px;display:grid;place-items:center;margin-right:10px;cursor:pointer;padding:0}.tick.on{background:var(--ok);border-color:var(--ok);box-shadow:0 0 0 4px color-mix(in srgb,var(--ok) 22%,transparent)}.task.done b,.task.done .small{text-decoration:line-through;opacity:.55}.pbar{height:8px;border-radius:6px;background:var(--line);overflow:hidden;margin:8px 0 6px}.pbar>i{display:block;height:100%;background:var(--ok);transition:width .3s}
 </style>
 </head>
 <body>

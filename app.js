@@ -327,7 +327,7 @@ function renderVisit() {
     <button data-act="mode" data-v="inperson" aria-pressed="${V.mode === "inperson"}"><b>In-person learning</b><span class="small mut">MSC Classroom Observation · 13 indicators, 4–1</span></button></div>
     ${V.mode === "online" ? `<label class="f">Visit form</label><div class="chips"><button class="chip" data-act="tool" data-v="online" aria-pressed="${V.toolId === "online"}">English</button><button class="chip" data-act="tool" data-v="online_ar" aria-pressed="${V.toolId === "online_ar"}">العربية</button></div>` : ""}
     ${V.mode === "inperson" ? `<label class="f">Visit form</label><div class="chips"><button class="chip" data-act="tool" data-v="ip_en" aria-pressed="${V.toolId === "ip_en"}">English · other subjects</button><button class="chip" data-act="tool" data-v="ip_ar" aria-pressed="${V.toolId === "ip_ar"}">العربية · مواد الهوية</button></div><p class="small mut">Chosen automatically from the lesson: Arabic, Islamic Studies, Qur'an and Social Studies (H&amp;G) use the Arabic form.</p>` : ""}</div>
-    <div class="card"><h2 style="margin-top:0">Lesson</h2>
+    <div class="card" id="lessonbox"><h2 style="margin-top:0">Lesson</h2>
     ${sessionPicker(V)}
     <details${V.session ? "" : " open"}><summary class="small">Date, week, class and topic${V.session ? ` · ${esc(V.grade || "")} ${esc(V.subject || "")} · ${esc(V.week.slice(0, 3))}` : ""}</summary>
     ${fld(V, "date", "Date", "date")}
@@ -1558,6 +1558,369 @@ document.querySelector("#gear").addEventListener("click", () => { st.view = "set
 const meImg = document.querySelector("#me"); if (meImg) { meImg.style.cursor = "pointer"; meImg.addEventListener("click", () => { st.view = "home"; st.msg = {}; render(); window.scrollTo(0, 0); }); }
 window.addEventListener("beforeinstallprompt", e => { e.preventDefault(); st.bip = e; if (st.view === "settings") render(); });
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => { });
+
+/* ---------- update 21: today's tasks, attendance, peer visits, follow-up form, weekly plan + curriculum map ---------- */
+const NOVISIT = [["2026-11-21", "2026-11-29"], ["2026-12-26", "2027-01-07"], ["2027-01-08", "2027-01-16"], ["2027-02-26", "2027-03-13"], ["2027-04-04", "2027-04-15"], ["2027-05-07", "2027-05-22"], ["2027-06-13", "2027-06-24"]];
+const isOffDay = s => NOVISIT.some(r => s >= r[0] && s <= r[1]);
+const isSchoolDay = s => !["Fri", "Sat"].includes(dayOf(s)) && !isOffDay(s);
+st.doneLoc = {}; st.lesson = {};
+const EXC = [["Sick", "🤒 Sick", "مرض"], ["Travelling", "✈️ Travelling", "سفر"], ["Emergency", "🏠 Emergency", "ظرف طارئ"], ["No excuse", "❓ No excuse", "بدون عذر"]];
+const EXC_PTS = { "Sick": 1, "Travelling": 1, "Emergency": 1, "No excuse": 2 };
+const isAr9 = t => /arab/i.test((t && t.lang) || "");
+
+/* attendance data comes with every load */
+const _applyLoad21 = applyLoad;
+applyLoad = function (k, R, at) {
+  _applyLoad21(k, R, at);
+  if (st.data[k] && R && R.att) st.data[k].att = parseAtt(R.att);
+};
+function parseAtt(A) {
+  const rows = (A.rows || []).filter(r => r[0] && r[2]).map(r => ({ date: r[0], week: r[1], teacher: r[2], subject: r[3], status: r[4], excuse: r[5], pts: +r[6] || 0, reply: r[7], emailed: r[8], replyAt: r[9], remindAt: r[10], ref: r[11], note: r[12] }));
+  return { rows, taken: A.taken || {} };
+}
+const absOf = (k, name) => (((st.data[k] || {}).att || {}).rows || []).filter(r => r.teacher === name);
+
+/* ---------- 1. today's tasks with done marks ---------- */
+const tKey = (k, r) => k + "|" + r.date + "|" + r.teacher + "|" + r.type;
+const isFollowT = t => t !== "Class visit";
+function doneByVisits(k, r) {
+  return (st.visits || []).some(v => v.school === k && v.teacher === r.teacher && v.date === r.date && v.kind !== "meeting" && (isFollowT(r.type) ? (v.toolId === "walk" || v.kind === "follow") : (v.toolId !== "walk" && v.kind !== "follow")));
+}
+function isDone(k, r) { const o = st.doneLoc[tKey(k, r)]; if (o != null) return o; return r.status === "Done" || doneByVisits(k, r); }
+const tick = (done, attrs) => `<button class="tick${done ? " on" : ""}" ${attrs} aria-label="${done ? "Done – tap to undo" : "Mark as done"}">${done ? "✓" : ""}</button>`;
+const attTakenOn = (k, d) => !!((((st.data[k] || {}).att || {}).taken || {})[d]);
+function todaysTasks() {
+  const t = todayIso(); if (!isSchoolDay(t)) return [];
+  const duty = schoolOfDay(); const ks = duty === "amjad" ? ["amjad", "nahda"] : ["nahda", "amjad"];
+  const out = ks.filter(k => st.data[k] && st.data[k].teachers).map(k => ({ kind: "att", k, done: attTakenOn(k, t) }));
+  const p = duty && (st.plan || {})[duty];
+  if (duty && !p && !st._tplan) { st._tplan = 1; loadPlan(duty).then(() => { if (st.view === "home") render(); }); }
+  if (p && p.date === t && p.planned) p.planned.forEach((r, i) => out.push({ kind: "plan", k: duty, r, i, done: isDone(duty, r) }));
+  return out;
+}
+function tasksCard() {
+  const T = todaysTasks(); if (!T.length) return "";
+  const n = T.filter(x => x.done).length;
+  const row = x => {
+    if (x.kind === "att") return `<div class="item task${x.done ? " done" : ""}" style="cursor:default;align-items:center"><div class="row" style="flex-wrap:nowrap;align-items:center;gap:0;min-width:0">${tick(x.done, `data-act="attgo" data-k="${x.k}"`)}<div><b>🗓️ Teacher attendance · ${esc(SCHOOLS[x.k].short)}</b><div class="small mut">${x.done ? "Taken at " + esc(((st.data[x.k].att.taken || {})[todayIso()] || {}).at || "") + " · tap to edit" : "Who is absent today, and why"}</div></div></div>${x.done ? "" : `<button class="chip" data-act="attgo" data-k="${x.k}">Take</button>`}</div>`;
+    const r = x.r; const fu = isFollowT(r.type);
+    return `<div class="item task${x.done ? " done" : ""}" style="cursor:default;align-items:center"><div class="row" style="flex-wrap:nowrap;align-items:center;gap:0;min-width:0">${tick(x.done, `data-act="ptick" data-k="${x.k}" data-i="${x.i}"`)}<div style="min-width:0"><b${dir(r.teacher)}>${fu ? "🔁 Follow-up" : "🏫 Visit"}: ${esc(r.teacher)}</b><div class="small mut">P${esc(r.period)} · ${esc(String(r.time).replace(/\s/g, ""))} · ${esc(r.cls)}${r.status === "Notified" && !x.done ? " · teacher notified" : ""}</div></div></div>${x.done ? `<span class="tag" style="color:var(--ok)">Done</span>` : `<button class="chip" data-act="${fu ? "startfollow" : "startvisit2"}" data-k="${x.k}" data-t="${esc(r.teacher)}">Start</button>`}</div>`;
+  };
+  return `<div class="card" id="taskcard"><div class="row" style="justify-content:space-between;align-items:center"><h2 style="margin:0">✅ Today's tasks</h2><b>${n}/${T.length} done</b></div><div class="pbar"><i style="width:${Math.round(n / T.length * 100)}%"></i></div>${T.map(row).join("")}
+  <p class="small mut" style="margin-bottom:0">A task turns green and is crossed out when you finish it in Nabd. Tap the circle to tick or untick it yourself.</p></div>`;
+}
+const _plannedCard21 = plannedCard;
+plannedCard = function () {
+  const p = (st.plan || {})[st.school];
+  if (p && p.date === todayIso() && schoolOfDay() === st.school) return "";   // today's plan is in "Today's tasks"
+  return _plannedCard21().replace(/data-act="startwalk"/g, 'data-act="startfollow"');
+};
+const _homeExtras21 = homeExtras;
+homeExtras = function () {
+  _homeExtras21();
+  if (!document.getElementById("taskcard")) { const c = tasksCard(); const g = view.querySelector('[data-act="gonow"]'); const a = (g && g.parentElement) || view.querySelector(".kpis"); if (c && a) a.insertAdjacentHTML("beforebegin", c); }
+};
+const _nextTaskBar21 = nextTaskBar;
+nextTaskBar = () => _nextTaskBar21().replace(/Follow-up walkthrough/g, "Follow-up");
+const _todayTasks21 = todayTasks;
+todayTasks = () => _todayTasks21().filter(x => !isDone(x.k, x.r));
+
+/* ---------- 5. weekly plan + curriculum map for a lesson ---------- */
+const lessonKey = o => [o.school, o.grade, o.subject || "", o.date].join("|");
+function fetchLesson(o) {
+  if (!o || !o.grade || !o.date || !ready()) return; const key = lessonKey(o); if (st.lesson[key]) { applyLesson(o, st.lesson[key]); return; }
+  st.lesson[key] = { loading: true };
+  api("lessonInfo", { school: o.school, cls: o.grade, subject: o.subject || teacherOf(o).subject || "", date: o.date })
+    .then(r => { st.lesson[key] = r; const cur = st.view === "visit" ? st.V : st.view === "follow" ? st.F : null; if (cur && lessonKey(cur) === key) { applyLesson(cur, r); save(); render(); } })
+    .catch(e => { st.lesson[key] = { error: oldApi(e) }; if (st.view === "visit" || st.view === "follow") render(); });
+}
+const CUR_ST = { on: ["✅ On pace with the curriculum map", "var(--ok)"], behind: ["⚠️ Behind the curriculum map", "var(--bad)"], ahead: ["⏩ Ahead of the curriculum map", "var(--teal2)"], nomatch: ["❔ This lesson was not found in the curriculum map", "var(--mut)"], matched: ["🗺️ Found in the curriculum map", "var(--teal2)"], planned: ["🗺️ Planned in the curriculum map this week", "var(--teal2)"] };
+function curLine(c) {
+  if (!c) return ""; const S = CUR_ST[c.status]; if (!S) return c.note || "";
+  return S[0] + (c.status === "behind" ? ` by ${-c.diff} week${c.diff === -1 ? "" : "s"}` : c.status === "ahead" ? ` by ${c.diff} week${c.diff === 1 ? "" : "s"}` : "");
+}
+function applyLesson(o, r) {
+  if (!r || r.loading || r.error) return; o.extra = o.extra || {};
+  if (r.plan && r.plan.topic && (!o.topic || o.topicAuto)) { o.topic = r.plan.topic.slice(0, 240); o.topicAuto = true; }
+  const c = r.cur || {}; o.extra.cur = c.planned || c.match ? curLine(c) + (c.planned ? ` · Planned for week ${c.planned.week}: ${c.planned.topic.slice(0, 160)}` : "") : "";
+  o.extra.std = (c.match || c.planned || {}).std || "";
+}
+function lessonCard(o) {
+  if (!o.grade) return ""; const r = st.lesson[lessonKey(o)];
+  if (!r || r.loading) return `<div class="card" id="lescard"><h2 style="margin-top:0">📘 Weekly plan & curriculum map</h2><p class="mut small">Reading the ${esc(o.grade)} weekly plan from Drive…</p></div>`;
+  if (r.error) return `<div class="card" id="lescard"><h2 style="margin-top:0">📘 Weekly plan & curriculum map</h2><div class="status err">${esc(r.error)}</div></div>`;
+  const P = r.plan || {}, C = r.cur || {}; const S = CUR_ST[C.status];
+  const blk = (h, x) => x ? `<div style="margin:6px 0"><b class="small">${h}</b><div class="small"${dir(x)}>${esc(x)}</div></div>` : "";
+  return `<div class="card" id="lescard"><h2 style="margin-top:0">📘 Weekly plan · week ${esc(r.week)}</h2>
+  ${P.found ? `${P.topic ? `<p style="margin:4px 0"${dir(P.topic)}><b>${esc(P.topic)}</b>${P.page ? ` <span class="small mut">(${esc(P.page)})</span>` : ""}</p>${P.inPlanToday ? "" : `<p class="small mut">Not listed for ${esc(WDL[P.day] || P.day)}: this is the lesson for the whole week.</p>`}` : `<p class="small mut">This subject has no lesson in the ${esc(o.grade)} plan for ${esc(WDL[P.day] || P.day || "this day")}.</p>${(P.weekList || []).length ? `<details><summary class="small">The whole week (${P.weekList.length})</summary>${P.weekList.map(x => `<div class="small"${dir(x.text)}>${esc(x.day === "*" ? "Week" : x.day)}: ${esc(x.text)}${x.page ? " (" + esc(x.page) + ")" : ""}</div>`).join("")}</details>` : ""}`}
+    <p class="small"><a href="${esc(P.url)}" target="_blank" rel="noopener">Open ${esc(P.file)} ↗</a></p>` : `<p class="small mut">${esc(P.note || "No weekly plan found.")}</p>`}
+  <h2 style="margin:10px 0 0">🗺️ Curriculum map</h2>
+  ${S ? `<p style="margin:6px 0;color:${S[1]}"><b>${esc(curLine(C))}</b></p>` : `<p class="small mut">${esc(C.note || "")}</p>`}
+  ${C.match && C.planned && C.match.week !== C.planned.week ? `<p class="small">This lesson is in week ${esc(C.match.week)} of the map${C.match.dates ? " (" + esc(C.match.dates) + ")" : ""}.</p>` : ""}
+  ${C.planned ? `<details${C.status === "behind" || C.status === "ahead" ? " open" : ""}><summary class="small">Planned for this week (week ${esc(C.planned.week)}${C.planned.dates ? " · " + esc(C.planned.dates) : ""})</summary>${blk("Topics / lessons", C.planned.topic)}${blk("Standards", C.planned.std)}${blk("Learning goals", C.planned.goal)}</details>` : ""}
+  ${C.match && (!C.planned || C.match.week !== C.planned.week) ? `<details><summary class="small">Standards for this lesson (week ${esc(C.match.week)})</summary>${blk("Standards", C.match.std)}${blk("Learning goals", C.match.goal)}</details>` : ""}
+  ${C.url && /^https?:/.test(C.url) ? `<p class="small"><a href="${esc(C.url)}" target="_blank" rel="noopener">Open ${esc(C.file)} ↗</a></p>` : C.file ? `<p class="small mut">From: ${esc(C.file)}</p>` : ""}
+  <p class="small mut" style="margin-bottom:0">Nabd fills in the lesson topic from the weekly plan. If the lesson on the board is different, change the topic and, if needed, use the warning “Lesson not aligned with the weekly plan”.</p></div>`;
+}
+const _useSession21 = useSession;
+useSession = function (V, x) { _useSession21(V, x); if (V && (V.toolId !== "walk" || V.kind === "follow")) fetchLesson(V); };
+const _reportModel21 = reportModel;
+reportModel = function (V) {
+  const m = _reportModel21(V); const e = V.extra || {};
+  if (e.cur) m.extra = (m.extra || []).concat([["Curriculum map", e.cur]]);
+  if (e.std) m.extra = (m.extra || []).concat([["Standards", e.std.slice(0, 300)]]);
+  return m;
+};
+
+/* ---------- 2. teacher attendance ---------- */
+function attState(k, date) {
+  if (!st.AT || st.AT.k !== k || st.AT.date !== date) {
+    const marks = {}; (((st.data[k] || {}).att || {}).rows || []).filter(r => r.date === date).forEach(r => marks[r.teacher] = { excuse: r.excuse || "Sick", note: r.note || "", saved: r });
+    st.AT = { k, date, marks };
+  }
+  return st.AT;
+}
+function renderAttend(d) {
+  const k = st.school; const A = attState(k, st.attDate || todayIso()); const ab = Object.keys(A.marks).length; const taken = ((d.att || {}).taken || {})[A.date];
+  const wk = weekFor(d, A.date) || d.current;
+  const row = t => { const m = A.marks[t.name]; const n = absOf(k, t.name).length;
+    return `<div class="item" style="cursor:default;display:block"><div class="row" style="justify-content:space-between;align-items:center;flex-wrap:nowrap"><div style="min-width:0"><b${dir(t.name)}>${esc(t.name)}</b><div class="small mut">${esc(t.subject)}${n ? ` · <span style="color:var(--bad)">🚫 ${n} day${n > 1 ? "s" : ""} absent this year</span>` : ""}</div></div>
+      <div class="row" style="gap:6px;flex-wrap:nowrap"><button class="chip" data-act="atog" data-t="${esc(t.name)}" data-v="0" aria-pressed="${!m}">Present</button><button class="chip" data-act="atog" data-t="${esc(t.name)}" data-v="1" aria-pressed="${!!m}" style="${m ? "background:var(--bad);color:#fff;border-color:var(--bad)" : ""}">Absent</button></div></div>
+      ${m ? `<div class="chips" style="margin-top:8px">${EXC.map(([v, l]) => `<button class="chip" data-act="aexc" data-t="${esc(t.name)}" data-v="${v}" aria-pressed="${m.excuse === v}">${l}</button>`).join("")}</div><input data-att="${esc(t.name)}" value="${esc(m.note || "")}" placeholder="Note (optional)" style="margin-top:6px">
+      ${m.saved ? `<p class="small mut" style="margin:4px 0 0">Saved${m.saved.emailed ? " · emailed " + esc(m.saved.emailed) : ""}${m.saved.replyAt ? " · <span style='color:var(--ok)'>replied</span>" : m.saved.emailed ? " · waiting for his reply" : ""}</p>${m.saved.reply ? `<p class="small"${dir(m.saved.reply)}><b>His plan:</b> ${esc(m.saved.reply)}</p>` : ""}` : ""}` : ""}</div>`; };
+  view.innerHTML = `<button class="chip" data-act="gotab" data-v="home">← Home</button><h1>🗓️ Teacher attendance</h1>
+  <div class="chips" style="margin:6px 0">${["nahda", "amjad"].map(x => `<button class="chip" data-act="attschool" data-k="${x}" aria-pressed="${x === k}">${esc(SCHOOLS[x].short)}${attTakenOn(x, A.date) ? " ✓" : ""}</button>`).join("")}</div>
+  <div class="sel" style="grid-template-columns:1fr 1fr"><div><label class="f" for="attd">Date</label><input id="attd" type="date" value="${esc(A.date)}"></div><div><label class="f">Week</label><p class="small" style="margin:10px 0 0">${esc((wk || "").slice(0, 26))}</p></div></div>
+  ${isSchoolDay(A.date) ? "" : `<div class="status">${esc(WDL[dayOf(A.date)])}${isOffDay(A.date) ? " is in a holiday or exam period" : " is not a school day"}.</div>`}
+  <div class="kpis"><div class="kpi"><b>${d.teachers.length - ab}</b><span>Present</span></div><div class="kpi"><b style="color:${ab ? "var(--bad)" : "inherit"}">${ab}</b><span>Absent</span></div><div class="kpi"><b>${taken ? "✓ " + esc(taken.at) : "–"}</b><span>${taken ? "Saved" : "Not saved yet"}</span></div></div>
+  <div class="card">${["Primary", "Intermediate", "Secondary"].map(sg => { const g = d.teachers.filter(t => t.stage === sg); return g.length ? `<h2 style="margin-top:6px">${sg}</h2>` + g.map(row).join("") : ""; }).join("")}${d.teachers.filter(t => !["Primary", "Intermediate", "Secondary"].includes(t.stage)).map(row).join("")}</div>
+  <div class="btns"><button class="btn green" data-act="attsave">${ab ? `Save + email ${ab} absent teacher${ab > 1 ? "s" : ""}` : "Save: everyone present"}</button></div>${msgBox("att")}
+  <p class="small mut">Each absent teacher gets an email (in his language) listing the lessons he missed from the timetable and his weekly plan, and is asked to reply within one working day with how he will cover them. Nabd reads the reply every afternoon and sends one reminder if there is none. Points taken off per day: Sick, Travelling or Emergency −1 · No excuse −2. The day is written to the “Teacher Attendance” tab of the tracker.</p>
+  <div class="btns"><button class="btn alt" data-act="gotab" data-v="absrec">📊 Absence record for the year</button></div>`;
+}
+function renderAbsRec(d) {
+  const k = st.school; const rows = ((d.att || {}).rows || []);
+  const by = {}; rows.forEach(r => (by[r.teacher] = by[r.teacher] || []).push(r));
+  const names = Object.keys(by).sort((a, b) => by[b].length - by[a].length);
+  view.innerHTML = `<button class="chip" data-act="gotab" data-v="attend">← Attendance</button><h1>📊 Absence record · ${esc(SCHOOLS[k].short)}</h1><p class="mut small">The whole academic year, from the Teacher Attendance tab.</p>
+  <div class="kpis"><div class="kpi"><b>${rows.length}</b><span>Days of absence</span></div><div class="kpi"><b>${names.length}</b><span>Teachers</span></div><div class="kpi"><b>${rows.filter(r => r.excuse === "No excuse").length}</b><span>Without excuse</span></div></div>
+  <div class="card">${names.length ? names.map(n => `<details><summary><b${dir(n)}>${esc(n)}</b> · 🚫 ${by[n].length} day${by[n].length > 1 ? "s" : ""} · −${by[n].reduce((a, r) => a + r.pts, 0)} pts</summary>${absTable(by[n])}</details>`).join("") : `<p class="mut">No absences recorded yet.</p>`}</div>`;
+}
+function absTable(list) {
+  return `<table class="small" style="width:100%;border-collapse:collapse;margin:6px 0">${list.slice().sort((a, b) => a.date.localeCompare(b.date)).map(r => `<tr style="border-top:1px solid var(--line)"><td style="padding:4px 0">${esc(nice(r.date))}</td><td>${esc((EXC.find(e => e[0] === r.excuse) || [0, r.excuse])[1])}</td><td>−${r.pts}</td><td>${r.replyAt ? "✓ replied" : r.emailed ? "no reply yet" : ""}</td></tr>${r.reply ? `<tr><td colspan="4" class="mut"${dir(r.reply)} style="padding-bottom:6px">${esc(r.reply.slice(0, 300))}</td></tr>` : ""}`).join("")}</table>`;
+}
+
+/* ---------- 3. peer visits ---------- */
+function openPeer(k, visitor, areas, back) {
+  st.P = { k, visitor, areas: (areas || []).filter(Boolean).slice(0, 5), host: null, slot: null, back: back || st.view, extra: "" };
+  if (!st.P.areas.length) st.P.areas = prevAreas(k, visitor).map(x => x.t).slice(0, 3);
+  st.prevView = st.view; st.view = "peer"; render(); window.scrollTo(0, 0);
+}
+function nextSchoolDays(n) { const out = []; let s = todayIso(); for (let i = 0; out.length < n && i < 40; i++) { if (isSchoolDay(s)) out.push(s); s = addDays(s, 1); } return out; }
+function renderPeer(d) {
+  const P = st.P; const vis = d.teachers.find(t => t.name === P.visitor) || { name: P.visitor, subject: "" }; const dep = deptOf(vis.subject);
+  const last = name => { const r = d.rows.filter(x => x.teacher === name && x.overall != null).pop(); return r ? r.overall : null; };
+  const same = d.teachers.filter(t => t.name !== vis.name && deptOf(t.subject) === dep).sort((a, b) => (last(b.name) || 0) - (last(a.name) || 0));
+  const others = st.peerAll ? d.teachers.filter(t => t.name !== vis.name && deptOf(t.subject) !== dep) : [];
+  const hostBtn = t => `<button class="chip" data-act="phost" data-t="${esc(t.name)}" aria-pressed="${P.host === t.name}"${dir(t.name)}>${esc(t.name)} · ${esc(t.subject)}${last(t.name) != null ? " · " + pct(last(t.name)) : ""}</button>`;
+  let sched = "";
+  if (P.host) {
+    const busy = (day, x) => { const rx = rangeOf(x); return d.tt.some(y => y.teacher === vis.name && y.day === day && (y.period === x.period || (rangeOf(y) && rx && rangeOf(y)[0] < rx[1] && rx[0] < rangeOf(y)[1]))); };
+    sched = nextSchoolDays(10).map(s => { const day = dayOf(s); const nowM = new Date().getHours() * 60 + new Date().getMinutes(); const L = d.tt.filter(x => x.teacher === P.host && x.day === day && !(s === todayIso() && rangeOf(x) && rangeOf(x)[0] <= nowM)).sort((a, b) => +a.period - +b.period); if (!L.length) return "";
+      return `<div style="margin:8px 0"><b class="small">${esc(nice(s))}</b><div class="chips">${L.map(x => { const b = busy(day, x); const on = P.slot && P.slot.date === s && P.slot.period === x.period;
+        return `<button class="chip" data-act="pslot" data-d="${s}" data-p="${esc(x.period)}" aria-pressed="${!!on}"${b ? ` disabled title="${esc(vis.name)} teaches then"` : ""}>P${esc(x.period)} · ${esc(x.time.replace(/\s/g, ""))} · ${esc(x.cls)} · ${esc(x.subject)}${b ? " · busy" : ""}</button>`; }).join("")}</div></div>`; }).join("") || `<p class="mut small">No lessons for ${esc(P.host)} in the timetable.</p>`;
+  }
+  view.innerHTML = `<button class="chip" data-act="pback">← Back</button><h1>🤝 Peer visit</h1><p class="mut small"${dir(vis.name)}>${esc(vis.name)} visits a colleague · ${esc(dep)} · ${esc(SCHOOLS[P.k].short)}</p>
+  <div class="card"><h2 style="margin-top:0">What he needs to see</h2>${P.areas.map((a, i) => `<div class="row" style="justify-content:space-between;flex-wrap:nowrap;gap:6px;margin:4px 0"><span class="small"${dir(a)}>• ${esc(a)}</span><button class="chip sm" data-act="parea-x" data-i="${i}">✕</button></div>`).join("") || `<p class="small mut">Add at least one area.</p>`}
+    <div class="row" style="gap:6px;flex-wrap:nowrap;margin-top:6px"><input id="parea" placeholder="Add an area, e.g. questioning that checks every student" value="${esc(P.extra || "")}"><button class="chip" data-act="parea">Add</button></div></div>
+  <div class="card"><h2 style="margin-top:0">Choose the colleague · ${esc(dep)}</h2><div class="chips">${same.map(hostBtn).join("") || `<span class="small mut">No other teacher in this department.</span>`}</div>
+    <button class="chip" data-act="pall" style="margin-top:8px">${st.peerAll ? "Hide other departments" : "Show other departments"}</button>${others.length ? `<div class="chips" style="margin-top:6px">${others.map(hostBtn).join("")}</div>` : ""}
+    <p class="small mut">Sorted by last week's result, highest first.</p></div>
+  ${P.host ? `<div class="card"><h2 style="margin-top:0"${dir(P.host)}>${esc(P.host)}'s timetable · next 10 school days</h2><p class="small mut">Pick the lesson. Lessons when ${esc(vis.name)} is teaching himself are greyed out.</p>${sched}</div>` : ""}
+  ${P.host && P.slot ? `<div class="card" style="border:2px solid var(--ok)"><h2 style="margin-top:0">Ready to send</h2><p class="small"${dir(vis.name)}><b>${esc(vis.name)}</b> attends <b>${esc(P.host)}</b>'s lesson on <b>${esc(nice(P.slot.date))}</b>, P${esc(P.slot.period)} · ${esc(P.slot.time)} · ${esc(P.slot.cls)}.</p><p class="small mut">${esc(P.host)} gets an email asking him to welcome his colleague and to show the areas above. ${esc(vis.name)} gets the time, the place and what to look for, and is asked to reply with a short reflection. Both are in each teacher's language. Saved in the “Peer Visits” tab.</p>
+    <div class="btns"><button class="btn green" data-act="psend"${P.areas.length ? "" : " disabled"}>📧 Send to both teachers</button></div></div>` : ""}${msgBox("peer")}`;
+}
+
+/* ---------- 4. follow-up form ---------- */
+function prevAreas(k, name) {
+  const items = []; const add = (t, src) => { t = String(t || "").replace(/\s+/g, " ").trim().replace(/\.$/, ""); if (t && t.length > 3 && !items.some(x => x.t === t)) items.push({ t, src }); };
+  const vs = (st.visits || []).filter(v => v.school === k && v.teacher === name && v.kind !== "meeting" && v.kind !== "follow" && v.toolId !== "walk").sort((a, b) => (b.date || "").localeCompare(a.date || "") || (b.savedAt || 0) - (a.savedAt || 0));
+  const v = vs[0]; let from = null;
+  if (v) {
+    from = { id: v.id, date: v.date, score: (() => { try { return summary(v).text; } catch (e) { return ""; } })() };
+    const T = TOOLS[v.toolId]; const r = (v.data || {}).ratings || {};
+    if (T && T.kind === "rubric") T.items.filter(i => r[i.n] > 0 && r[i.n] <= 2).sort((a, b) => r[a.n] - r[b.n]).forEach(i => add(i.title, "Rated " + r[i.n] + "/4"));
+    else if (T && T.groups) T.groups.forEach(g => g.items.filter(i => r[i.k] === 1).forEach(i => add(i.title, "Emerging")));
+    ((v.plan || {}).actions || []).slice(0, 3).forEach(a => add(a && a.action, "Agreed action"));
+    if (!items.length) add(((v.data || {}).debrief || {}).priorities, "Priority");
+    add((v.tracker || {}).a, "Area to improve");
+    const m = (st.visits || []).filter(x => x.kind === "meeting" && x.visitId === v.id)[0];
+    if (m) (m.actSel || []).map(i => (m.actions || [])[i]).filter(Boolean).forEach(a => add(a.text, "Agreed in the one-to-one"));
+  }
+  if (!items.length) { const L = ((st.data[k] || {}).vlog || []).filter(x => x.teacher === name && x.type === "Class visit").pop(); if (L) { from = from || { date: L.date, score: L.score }; add(L.area, "Area to improve"); add(L.action, "Action"); } }
+  const ev = ((st.data[k] || {}).rows || []).filter(x => x.teacher === name && (x.area || x.action)).pop(); if (ev && items.length < 3) { add(ev.area, "Weekly evaluation"); add(ev.action, "Weekly evaluation"); }
+  const out = items.slice(0, 8); out.from = from; return out;
+}
+function newFollow(k, name) {
+  if (k !== st.school) { st.school = k; header(); }
+  const d = st.data[k]; const A = prevAreas(k, name);
+  st.F = { id: "f" + Date.now(), kind: "follow", toolId: "walk", toolLabel: "Follow-up visit", school: k, teacher: name, week: d.current, date: todayIso(), period: "", grade: "", subject: "", topic: "", extra: {}, startedAt: Date.now(),
+    srcId: A.from && A.from.id, srcDate: A.from && A.from.date, srcScore: A.from && A.from.score, items: A.map(x => ({ t: x.t, src: x.src, st: null, note: "" })), next: "", nextAuto: true, followUp: "", step: 0, done: {},
+    data: { ratings: {}, notes: {}, debrief: {} } };
+  autoSession(st.F); fetchLesson(st.F); st.msg = {}; st.view = "follow"; save21(); render(); window.scrollTo(0, 0);
+}
+const save21 = () => { try { localStorage.setItem("nabd.F", JSON.stringify(st.F || null)); } catch (e) { } };
+const FST = [["yes", "✅ Improved", "تحسّن"], ["part", "◐ Partly", "تحسّن جزئي"], ["no", "✗ Not yet", "لم يتحسّن بعد"]];
+function followNext(F, ar) {
+  const no = F.items.filter(i => i.st === "no" || i.st === "part"), yes = F.items.filter(i => i.st === "yes");
+  if (!F.items.some(i => i.st)) return "";
+  if (!no.length) return ar ? "أحسنتم، تحقق التحسن في جميع المجالات المتفق عليها. نأمل الاستمرار على هذا المستوى ومشاركة هذه الممارسات مع الزملاء." : "Well done: every agreed area has improved. Keep this standard and share the practice with your colleagues.";
+  return (ar ? "الاستمرار في العمل على: " : "Keep working on: ") + no.map(i => i.t).join(ar ? "؛ " : "; ") + "." + (F.followUp ? (ar ? " موعد المتابعة القادمة: " + F.followUp + "." : " Next follow-up: " + nice(F.followUp) + ".") : "");
+}
+function renderFollow() {
+  const F = st.F; const d = st.data[F.school]; const t = teacherOf(F); const ar = isAr9(t);
+  if (F.nextAuto) F.next = followNext(F, ar);
+  const n = F.items.length, ok = F.items.filter(i => i.st === "yes").length, part = F.items.filter(i => i.st === "part").length, rated = F.items.filter(i => i.st).length;
+  const ses = sessions(F);
+  view.innerHTML = `<div class="row" style="justify-content:space-between"><button class="chip" data-act="fclose">✕ Close</button><span class="small mut">Follow-up visit</span></div>
+  <h1${dir(t.name)}>${esc(t.name)}</h1><p class="mut small">${esc(t.subject || "")} · ${esc(SCHOOLS[F.school].short)}${F.srcDate ? ` · following the visit on ${esc(nice(F.srcDate))}${F.srcScore ? " (" + esc(F.srcScore) + ")" : ""}` : ""}</p>
+  <div class="status" id="timer">⏱ Started ${new Date(F.startedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</div>
+  <div class="card"><h2 style="margin-top:0">Lesson</h2>${ses.length ? `<div class="chips">${ses.map((x, i) => `<button class="chip" data-act="fsess" data-i="${i}" aria-pressed="${F.session === x.day + x.period}">P${esc(x.period)} · ${esc(x.time.replace(/\s/g, ""))} · ${esc(x.cls)} · ${esc(x.subject)}</button>`).join("")}</div>` : `<p class="small mut">No lessons in the timetable today.</p>`}
+    <label class="f" for="ftopic">Lesson topic</label><input id="ftopic" data-fb="topic" value="${esc(F.topic || "")}"${dir(F.topic)}></div>
+  ${F.grade ? lessonCard(F) : ""}
+  <div class="card"><h2 style="margin-top:0">Areas to check again <span class="small mut">${rated}/${n}</span></h2><p class="small mut">From the last class visit${F.srcDate ? " (" + esc(nice(F.srcDate)) + ")" : ""}: the low-rated indicators and the actions you agreed. Tap one result for each.</p>
+    ${F.items.map((it, i) => `<div class="ind"><h3${dir(it.t)}>${esc(it.t)}</h3><p class="small mut" style="margin:-4px 0 6px">${esc(it.src || "")}</p><div class="scale">${FST.map(([v, l]) => `<button data-act="fst" data-i="${i}" data-v="${v}" aria-pressed="${it.st === v}">${l}</button>`).join("")}</div>
+      <textarea data-fb="items.${i}.note" placeholder="What you saw (optional)"${dir(it.note)}>${esc(it.note || "")}</textarea></div>`).join("") || `<p class="mut">No earlier visit found for this teacher. Add the areas you want to check.</p>`}
+    <div class="row" style="gap:6px;flex-wrap:nowrap;margin-top:8px"><input id="fadd" placeholder="Add an area to check"><button class="chip" data-act="fadd">Add</button></div></div>
+  <div class="card"><h2 style="margin-top:0">Result</h2><div class="kpis"><div class="kpi"><b style="color:var(--ok)">${ok}</b><span>Improved</span></div><div class="kpi"><b>${part}</b><span>Partly</span></div><div class="kpi"><b style="color:var(--bad)">${F.items.filter(i => i.st === "no").length}</b><span>Not yet</span></div></div>
+    <label class="f">Another follow-up?</label><div class="chips">${[["", "No"], [7, "In 1 week"], [14, "In 2 weeks"]].map(([v, l]) => `<button class="chip" data-act="ffu" data-v="${v}" aria-pressed="${v === "" ? !F.followUp : F.followUp === dutyIso(F.school, addDays(F.date, v))}">${l}</button>`).join("")}</div>
+    <label class="f" for="fnext">${ar ? "Next step (Arabic, sent to the teacher)" : "Next step (sent to the teacher)"}</label><textarea id="fnext" data-fb="next"${dir(F.next)}>${esc(F.next || "")}</textarea></div>
+  <div class="card"><h2 style="margin-top:0">Save & send</h2>${emailField(F, t, "fem")}
+    <div class="btns"><button class="btn green" data-act="fsave"${rated && !F.done.tracker ? "" : " disabled"}>${F.done.tracker ? "Saved & emailed ✓" : "Save to tracker + email the teacher"}</button></div>
+    <p class="small mut">Walkthroughs +1 for ${esc((F.week || "").slice(0, 3))}, a “Follow-up” row in the Visit Log, the last visit's follow-up marked done, today's task ticked, and a short email in the teacher's language.</p>${msgBox("fol")}
+    ${F.items.some(i => i.st === "no" || i.st === "part") ? `<div class="btns"><button class="btn alt" data-act="fpeer">🤝 Arrange a peer visit for the areas not yet improved</button></div>` : ""}</div>`;
+}
+function followEmail(F) {
+  const t = teacherOf(F); const ar = isAr9(t); const lab = Object.fromEntries(FST.map(x => [x[0], ar ? x[2] : x[1].replace(/^\S+\s/, "")]));
+  const rows = F.items.filter(i => i.st).map(i => `<tr><td style="border:1px solid #ccd;padding:6px">${esc(i.t)}</td><td style="border:1px solid #ccd;padding:6px">${esc(lab[i.st])}</td><td style="border:1px solid #ccd;padding:6px">${esc(i.note || "")}</td></tr>`).join("");
+  const th = (ar ? ["المجال", "النتيجة", "الملاحظة"] : ["Area", "Result", "What I saw"]).map(h => `<th style="border:1px solid #ccd;background:#e8f2f5;padding:6px">${h}</th>`).join("");
+  const html = `<div dir="${ar ? "rtl" : "ltr"}" style="font-family:Arial,Tahoma,sans-serif;font-size:15px;line-height:1.55">` + (ar
+    ? `<p>الأستاذ الفاضل/ ${esc(t.name)}،<br>السلام عليكم ورحمة الله وبركاته،</p><p>شكرًا لكم على حصة اليوم (${esc(F.date)}${F.grade ? " · " + esc(F.grade) : ""}). هذه نتيجة زيارة المتابعة للمجالات التي اتفقنا عليها${F.srcDate ? " في الزيارة السابقة (" + esc(F.srcDate) + ")" : ""}:</p>`
+    : `<p>Dear Mr. ${esc(t.en || t.name)},</p><p>Thank you for today's lesson (${esc(nice(F.date))}${F.grade ? " · " + esc(F.grade) : ""}). Here is the result of the follow-up visit on the areas we agreed${F.srcDate ? " at your last visit (" + esc(nice(F.srcDate)) + ")" : ""}:</p>`)
+    + `<table cellpadding="0" style="border-collapse:collapse;margin:8px 0"><tr>${th}</tr>${rows}</table><p><b>${ar ? "الخطوة التالية" : "Next step"}:</b> ${esc(F.next || "")}</p><p>${ar ? "مع خالص التحية،<br>محمد صابر رمضان – المدير الأكاديمي" : "Kind regards,<br>Mohamed Saber Ramadan – Academic Director"}</p></div>`;
+  return { subject: ar ? "نتيجة زيارة المتابعة – " + F.date : "Follow-up visit result – " + nice(F.date), html };
+}
+
+/* ---------- routing ---------- */
+const _renderCore21 = renderCore;
+renderCore = function () {
+  if (ready() && st.view !== "settings") {
+    if (st.view === "follow" && st.F) { header(); const d = st.data[st.F.school]; if (d && d.weeks) return renderFollow(); view.innerHTML = `<div class="loading">Opening the follow-up…</div>`; return; }
+    if (["attend", "absrec", "peer"].includes(st.view)) { header(); const d = st.data[st.view === "peer" && st.P ? st.P.k : st.school]; if (d && d.teachers) return st.view === "attend" ? renderAttend(d) : st.view === "absrec" ? renderAbsRec(d) : renderPeer(d); view.innerHTML = `<div class="loading">Reading the tracker…</div>`; return; }
+  }
+  return _renderCore21();
+};
+const _afterRender21 = afterRender;
+afterRender = function () {
+  _afterRender21();
+  if (st.view === "visit" && st.V && st.V.step === 0 && !document.getElementById("lescard")) { const lc = document.getElementById("lessonbox"); if (lc && st.V.grade) { lc.insertAdjacentHTML("afterend", lessonCard(st.V)); if (!st.lesson[lessonKey(st.V)]) fetchLesson(st.V); } }
+  if (st.view === "mplan") view.querySelectorAll('[data-act="startwalk"]').forEach(b => b.dataset.act = "startfollow");
+  if (st.view === "meeting" && st.M && (st.M.support || []).some(x => /peer|تبادل/i.test(x)) && !document.getElementById("peerbtn")) {
+    const cards = [...view.querySelectorAll(".card")]; const c = cards.find(x => /Support offered|الدعم المقدم/.test(x.innerHTML));
+    if (c) c.insertAdjacentHTML("beforeend", `<div class="btns" id="peerbtn"><button class="btn alt" data-act="peerfrom" data-src="meeting">🤝 Choose the colleague and the lesson for the peer visit</button></div>`);
+  }
+  const fin = st.view === "visit" && st.V && st.V.step === 3 ? st.V : null;
+  if (fin && !document.getElementById("peercard")) view.insertAdjacentHTML("beforeend", `<div class="card" id="peercard"><h2 style="margin-top:0">🤝 Peer visit</h2><p class="small mut">Send ${esc(fin.teacher)} to watch a strong colleague in his department, for the areas he needs to improve.</p><button class="btn alt" data-act="peerfrom" data-src="visit">Arrange a peer visit</button></div>`);
+  if (st.view === "profile" && st.teacher && st.data[st.school] && !document.getElementById("abscard")) {
+    const A = absOf(st.school, st.teacher); const html = `<div class="card" id="abscard"><div class="row" style="justify-content:space-between;align-items:center"><h2 style="margin:0">🚫 Absences this year</h2><b style="color:${A.length ? "var(--bad)" : "var(--ok)"}">${A.length} day${A.length === 1 ? "" : "s"}${A.length ? " · −" + A.reduce((a, r) => a + r.pts, 0) + " pts" : ""}</b></div>${A.length ? absTable(A) : `<p class="small mut">No absence recorded.</p>`}</div>
+      <div class="row" style="gap:8px;margin:0 0 12px"><button class="chip" data-act="peerfrom" data-src="profile">🤝 Peer visit</button><button class="chip" data-act="startfollow" data-k="${st.school}" data-t="${esc(st.teacher)}">🔁 Follow-up visit</button></div>`;
+    const rk = document.querySelector('[data-act="gorank"]'); if (rk) rk.insertAdjacentHTML("beforebegin", html); else { const k1 = view.querySelector(".kpis"); if (k1) k1.insertAdjacentHTML("afterend", html); }
+  }
+  if (st.view === "teachers") view.querySelectorAll('.item[data-act="open"]').forEach(el => { const n = absOf(st.school, el.dataset.t).length; if (n && !el.querySelector(".absb")) { const s = el.querySelector(".small"); if (s) s.insertAdjacentHTML("beforeend", ` <span class="absb" style="color:var(--bad)">· 🚫 ${n}</span>`); } });
+  if (st.view === "more" && !document.getElementById("moreatt")) { const c = view.querySelector(".card"); if (c) c.insertAdjacentHTML("afterbegin", `<div class="item" id="moreatt" data-act="gotab" data-v="attend"><div><b>🗓️ Teacher attendance</b><div class="small mut">Daily in both schools · excuses, emails, points, yearly record</div></div><span>›</span></div>`); }
+};
+
+/* ---------- events ---------- */
+view.addEventListener("click", e => {   /* capture: opens follow-up records from the history and follow-ups from the next-task bar */
+  const b = e.target.closest("[data-act]"); if (!b) return; const a = b.dataset.act;
+  if (a === "hopen") { const v = (st.visits || []).find(x => x.id === b.dataset.id); if (v && v.kind === "follow") { e.stopPropagation(); st.F = JSON.parse(JSON.stringify(v)); st.F.done = st.F.done || { tracker: true }; st.F.nextAuto = false; st.school = v.school; st.view = "follow"; render(); } }
+  if (a === "startwalk2") { e.stopPropagation(); newFollow(b.dataset.k, b.dataset.t); }
+}, true);
+view.addEventListener("click", async e => {
+  const b = e.target.closest("[data-act]"); if (!b || b.disabled) return; const a = b.dataset.act;
+  try {
+    if (a === "attgo") { e.stopPropagation(); st.school = b.dataset.k; header(); st.attDate = todayIso(); st.AT = null; st.view = "attend"; render(); window.scrollTo(0, 0); }
+    else if (a === "attschool") { st.school = b.dataset.k; header(); st.AT = null; render(); }
+    else if (a === "atog") { const A = st.AT; const n = b.dataset.t; if (b.dataset.v === "1") A.marks[n] = A.marks[n] || { excuse: "Sick", note: "" }; else delete A.marks[n]; render(); }
+    else if (a === "aexc") { const m = st.AT.marks[b.dataset.t]; if (m) { m.excuse = b.dataset.v; render(); } }
+    else if (a === "attsave") {
+      const A = st.AT; const d = st.data[A.k]; b.disabled = true; st.msg.att = "Saving…"; st.msg.attErr = 0; render();
+      const absent = Object.entries(A.marks).map(([teacher, m]) => ({ teacher, excuse: m.excuse, note: m.note || "" }));
+      const r = await api("attSave", { school: A.k, date: A.date, week: weekFor(d, A.date) || d.current, absent });
+      d.att = parseAtt(r); st.AT = null;
+      st.msg.att = absent.length ? `Saved. ${r.sent.length ? "Emailed: " + r.sent.join(", ") + "." : ""}${r.noMail.length ? " No email address for: " + r.noMail.join(", ") + "." : ""}${r.removed.length ? " Marked present again: " + r.removed.join(", ") + "." : ""}` : "Saved: everyone present." + (r.removed.length ? " Marked present again: " + r.removed.join(", ") + "." : "");
+      if ((st.plan || {})[A.k] && absent.length) loadPlan(A.k); render();
+    }
+    else if (a === "ptick") { const k = b.dataset.k; const r = st.plan[k].planned[+b.dataset.i]; const nd = !isDone(k, r); st.doneLoc[tKey(k, r)] = nd; render(); api("planMark", { school: k, date: r.date, teacher: r.teacher, type: r.type, done: nd }).then(() => { r.status = nd ? "Done" : "Planned"; }).catch(() => { }); }
+    else if (a === "startvisit2" && b.dataset.k) { /* handled by the existing listener */ }
+    else if (a === "startfollow") { newFollow(b.dataset.k || st.school, b.dataset.t); }
+    else if (a === "fclose") { if (st.F && (st.F.done.tracker || !st.F.items.some(i => i.st) || b.dataset.sure)) { st.F = null; save21(); st.view = "home"; render(); } else { b.dataset.sure = 1; b.textContent = "Tap again to discard"; } }
+    else if (a === "fsess") { const F = st.F; const x = sessions(F)[+b.dataset.i]; if (x) { useSession(F, x); save21(); render(); } }
+    else if (a === "fst") { const it = st.F.items[+b.dataset.i]; it.st = it.st === b.dataset.v ? null : b.dataset.v; save21(); render(); }
+    else if (a === "fadd") { const v = ($("#fadd").value || "").trim(); if (v) { st.F.items.push({ t: v, src: "Added today", st: null, note: "" }); save21(); render(); } }
+    else if (a === "ffu") { const F = st.F; F.followUp = b.dataset.v ? dutyIso(F.school, addDays(F.date, +b.dataset.v)) : ""; save21(); render(); }
+    else if (a === "fpeer") { const F = st.F; openPeer(F.school, F.teacher, F.items.filter(i => i.st === "no" || i.st === "part").map(i => i.t), "follow"); }
+    else if (a === "fsave") {
+      const F = st.F; const t = teacherOf(F); const key = F.school + "|" + F.teacher; const to = st.emails[key] || t.email || "";
+      b.disabled = true; st.msg.fol = "Saving…"; st.msg.folErr = 0; render();
+      const imp = F.items.filter(i => i.st === "yes"), not = F.items.filter(i => i.st === "no" || i.st === "part");
+      const log = [F.date, F.week, F.teacher, F.subject || t.subject || "", "Follow-up", "Follow-up visit", `${imp.length}/${F.items.filter(i => i.st).length} areas improved`, "", imp.map(i => i.t).join("; "), not.map(i => i.t).join("; "), F.next || "", F.followUp || "", to ? "Email" : "", OBS.name, F.srcDate ? "Follows the visit on " + F.srcDate : ""];
+      const rec = JSON.parse(JSON.stringify(F)); rec.savedAt = Date.now();
+      const r = await api("writeVisit", { school: F.school, week: F.week, teacher: F.teacher, kind: "follow", obs: null, tracker: {}, checklist: {}, log, visit: rec });
+      F.done.tracker = true; if (F.srcId) { const v = st.visits.find(x => x.id === F.srcId); if (v) v.followDone = true; api("followDone", { id: F.srcId }).catch(() => { }); }
+      let mail = "";
+      if (to) { const E = followEmail(F); await api("sendEmail", { to, subject: E.subject, html: E.html }); F.done.email = true; mail = " · emailed " + to; } else mail = " · no email address for this teacher";
+      st.msg.fol = "Saved: " + (r.done || []).join(" · ") + mail + "."; save21(); loadVisits(); render();
+    }
+    else if (a === "peerfrom") {
+      const src = b.dataset.src;
+      if (src === "meeting") { const M = st.M; openPeer(M.school, M.teacher, [].concat(M.priorities ? [M.priorities] : [], (M.actSel || []).map(i => (M.actions[i] || {}).text)).filter(Boolean).slice(0, 4), "meeting"); }
+      else if (src === "visit") { const V = st.V; const A = prevAreas(V.school, V.teacher); const T = tool(V); const r = V.data.ratings; let low = [];
+        if (T.kind === "rubric") low = T.items.filter(i => r[i.n] > 0 && r[i.n] <= 2).map(i => i.title); else if (T.groups) T.groups.forEach(g => g.items.filter(i => r[i.k] === 1).forEach(i => low.push(i.title)));
+        openPeer(V.school, V.teacher, (low.length ? low : A.map(x => x.t)).slice(0, 3), "visit"); }
+      else openPeer(st.school, st.teacher, null, "profile");
+    }
+    else if (a === "pback") { st.view = st.P && st.P.back ? st.P.back : "home"; render(); }
+    else if (a === "pall") { st.peerAll = !st.peerAll; render(); }
+    else if (a === "phost") { st.P.host = b.dataset.t; st.P.slot = null; render(); }
+    else if (a === "pslot") { const d = st.data[st.P.k]; const x = d.tt.find(y => y.teacher === st.P.host && y.day === dayOf(b.dataset.d) && y.period === b.dataset.p); if (x) { st.P.slot = { date: b.dataset.d, period: x.period, time: x.time, cls: x.cls, subject: x.subject }; render(); } }
+    else if (a === "parea") { const v = ($("#parea").value || "").trim(); if (v) { st.P.areas.push(v); st.P.extra = ""; render(); } }
+    else if (a === "parea-x") { st.P.areas.splice(+b.dataset.i, 1); render(); }
+    else if (a === "psend") {
+      const P = st.P; b.disabled = true; st.msg.peer = "Sending…"; st.msg.peerErr = 0; render();
+      const r = await api("peerVisit", { school: P.k, visitor: P.visitor, host: P.host, date: P.slot.date, period: P.slot.period, time: P.slot.time, cls: P.slot.cls, subject: P.slot.subject, areas: P.areas });
+      st.msg.peer = r.sent.length ? "Emailed: " + r.sent.join(" and ") + ". Saved in the Peer Visits tab." : "Saved in the Peer Visits tab, but neither teacher has an email address.";
+      if (P.back === "meeting" && st.M) { st.M.peer = { host: P.host, date: P.slot.date, period: P.slot.period }; }
+      render();
+    }
+  } catch (x) {
+    const k = a.startsWith("att") ? "att" : a.startsWith("f") ? "fol" : a.startsWith("p") ? "peer" : null;
+    if (k) { st.msg[k] = oldApi(x); st.msg[k + "Err"] = 1; render(); } else console.error(x);
+  }
+});
+view.addEventListener("input", e => {
+  const el = e.target;
+  if (el.dataset.fb && st.F) { setPath(st.F, el.dataset.fb, el.value); if (el.dataset.fb === "next") st.F.nextAuto = false; if (el.dataset.fb === "topic") st.F.topicAuto = false; save21(); }
+  if (el.dataset.att && st.AT && st.AT.marks[el.dataset.att]) st.AT.marks[el.dataset.att].note = el.value;
+  if (el.id === "parea" && st.P) st.P.extra = el.value;
+  if (el.dataset.bind === "topic" && st.V && st.view === "visit") st.V.topicAuto = false;
+});
+view.addEventListener("change", e => {
+  const el = e.target;
+  if (el.id === "attd") { st.attDate = el.value || todayIso(); st.AT = null; render(); }
+});
+try { st.F = JSON.parse(localStorage.getItem("nabd.F") || "null"); } catch (e) { }
+
 
 /* ---------- boot ---------- */
 function boot() {
