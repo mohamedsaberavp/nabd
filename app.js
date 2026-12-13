@@ -1330,7 +1330,7 @@ function renderAuto(d) {
   <div class="card">${AUTO_LIST.map(([k, t, w, to]) => `<div class="item" style="cursor:default;align-items:center"><div><b>${esc(t)}</b><div class="small mut">${esc(w)} · to ${esc(to)}</div></div><button class="chip" data-act="autotog" data-k="${k}" aria-pressed="${A[k] !== false}" style="min-width:4.2em">${A[k] !== false ? "On" : "Off"}</button></div>`).join("")}${msgBox("auto")}</div>
   <p class="small mut">Report recipients are set in More → Coordinators & report recipients.</p>`;
 }
-const PTYPE = t => t === "Class visit" ? "🏫 Visit" : "🚶 Follow-up";
+const PTYPE = t => t === "Class visit" ? "🏫 Visit" : "🎯 Follow-up";
 function renderMPlan(d) {
   const P = (st.mplan || {})[st.school];
   const top = `<button class="chip" data-act="gotab" data-v="more">← More</button><h1>Monthly visit plan · ${esc(SCHOOLS[st.school].short)}</h1>
@@ -1604,7 +1604,7 @@ function tasksCard() {
   const row = x => {
     if (x.kind === "att") return `<div class="item task${x.done ? " done" : ""}" style="cursor:default;align-items:center"><div class="row" style="flex-wrap:nowrap;align-items:center;gap:0;min-width:0">${tick(x.done, `data-act="attgo" data-k="${x.k}"`)}<div><b>🗓️ Teacher attendance · ${esc(SCHOOLS[x.k].short)}</b><div class="small mut">${x.done ? "Taken at " + esc(((st.data[x.k].att.taken || {})[todayIso()] || {}).at || "") + " · tap to edit" : "Who is absent today, and why"}</div></div></div>${x.done ? "" : `<button class="chip" data-act="attgo" data-k="${x.k}">Take</button>`}</div>`;
     const r = x.r; const fu = isFollowT(r.type);
-    return `<div class="item task${x.done ? " done" : ""}" style="cursor:default;align-items:center"><div class="row" style="flex-wrap:nowrap;align-items:center;gap:0;min-width:0">${tick(x.done, `data-act="ptick" data-k="${x.k}" data-i="${x.i}"`)}<div style="min-width:0"><b${dir(r.teacher)}>${fu ? "🔁 Follow-up" : "🏫 Visit"}: ${esc(r.teacher)}</b><div class="small mut">P${esc(r.period)} · ${esc(String(r.time).replace(/\s/g, ""))} · ${esc(r.cls)}${r.status === "Notified" && !x.done ? " · teacher notified" : ""}</div></div></div>${x.done ? `<span class="tag" style="color:var(--ok)">Done</span>` : `<button class="chip" data-act="${fu ? "startfollow" : "startvisit2"}" data-k="${x.k}" data-t="${esc(r.teacher)}">Start</button>`}</div>`;
+    return `<div class="item task${x.done ? " done" : ""}" style="cursor:default;align-items:center"><div class="row" style="flex-wrap:nowrap;align-items:center;gap:0;min-width:0">${tick(x.done, `data-act="ptick" data-k="${x.k}" data-i="${x.i}"`)}<div style="min-width:0"><b${dir(r.teacher)}>${fu ? "🎯 Follow-up" : "🏫 Visit"}: ${esc(r.teacher)}</b><div class="small mut">P${esc(r.period)} · ${esc(String(r.time).replace(/\s/g, ""))} · ${esc(r.cls)}${r.status === "Notified" && !x.done ? " · teacher notified" : ""}</div></div></div>${x.done ? `<span class="tag" style="color:var(--ok)">Done</span>` : `<button class="chip" data-act="${fu ? "startfollow" : "startvisit2"}" data-k="${x.k}" data-t="${esc(r.teacher)}">Start</button>`}</div>`;
   };
   return `<div class="card" id="taskcard"><div class="row" style="justify-content:space-between;align-items:center"><h2 style="margin:0">✅ Today's tasks</h2><b>${n}/${T.length} done</b></div><div class="pbar"><i style="width:${Math.round(n / T.length * 100)}%"></i></div>${T.map(row).join("")}
   <p class="small mut" style="margin-bottom:0">A task turns green and is crossed out when you finish it in Nabd. Tap the circle to tick or untick it yourself.</p></div>`;
@@ -1921,6 +1921,104 @@ view.addEventListener("change", e => {
 });
 try { st.F = JSON.parse(localStorage.getItem("nabd.F") || "null"); } catch (e) { }
 
+
+/* ---------- update 22: follow-up icon, draft safety, tasks only on the school's own day, visit → warning ---------- */
+const FU_ICON = "🎯";
+st.taskNote = {};
+const _isDone22 = isDone;
+isDone = (k, r) => { const o = st.doneLoc[tKey(k, r)]; if (o != null) return o; return r.status === "Warning" || _isDone22(k, r); };
+const isWarned = (k, r) => r.status === "Warning" || st.taskNote[tKey(k, r)] === "warning";
+/* 3–4: today's tasks only for the school whose day it is */
+todaysTasks = function () {
+  const t = todayIso(); const duty = schoolOfDay(); if (!isSchoolDay(t) || !duty || duty !== st.school) return [];
+  const out = st.data[duty] && st.data[duty].teachers ? [{ kind: "att", k: duty, done: attTakenOn(duty, t) }] : [];
+  const p = (st.plan || {})[duty];
+  if (!p && !st._tplan) { st._tplan = 1; loadPlan(duty).then(() => { if (st.view === "home") render(); }); }
+  if (p && p.date === t && p.planned) p.planned.forEach((r, i) => out.push({ kind: "plan", k: duty, r, i, done: isDone(duty, r) }));
+  return out;
+};
+const _tasksCard22 = tasksCard;
+tasksCard = function () {
+  const duty = schoolOfDay(); const t = todayIso();
+  if (!duty || !isSchoolDay(t)) return "";
+  if (duty !== st.school) return `<div class="card" id="taskcard"><h2 style="margin-top:0">✅ Today's tasks</h2><p class="mut" style="margin:0">No tasks today at ${esc(SCHOOLS[st.school].short)}. Today is your ${esc(SCHOOLS[duty].short)} day; your ${esc(SCHOOLS[st.school].short)} days are ${st.school === "amjad" ? "Monday and Tuesday" : "Sunday, Wednesday and Thursday"}.</p></div>`;
+  return _tasksCard22().replace(/🔁 Follow-up/g, FU_ICON + " Follow-up").replace(/<span class="tag" style="color:var\(--ok\)">Done<\/span>(?=[\s\S]*?)/g, "$&");
+};
+const _nextTaskBar22 = nextTaskBar;
+nextTaskBar = () => schoolOfDay() === st.school ? _nextTaskBar22().replace(/Follow-up(?! walkthrough)/, FU_ICON + " Follow-up") : "";
+/* warning-done tasks show "Warning sent" instead of "Done" */
+const _afterRender22 = afterRender;
+afterRender = function () {
+  _afterRender22();
+  const duty = schoolOfDay(); const p = (st.plan || {})[duty];
+  if (st.view === "home" && p && p.planned) view.querySelectorAll('#taskcard [data-act="ptick"]').forEach(b => { const r = p.planned[+b.dataset.i]; if (r && isWarned(duty, r)) { const tag = b.closest(".item").querySelector(".tag"); if (tag) { tag.textContent = "⚠️ Warning sent"; tag.style.color = "var(--bad)"; } } });
+  if (st.view === "visit" && st.V && st.V.step <= 1 && !document.getElementById("offplan")) {
+    const V = st.V; const r = st.lesson[lessonKey(V)]; const planned = r && r.plan && r.plan.topic ? r.plan.topic : "";
+    const html = `<div class="card" id="offplan" style="border:2px solid var(--bad)"><h2 style="margin-top:0">⚠️ Lesson different from the weekly plan?</h2><p class="small mut">${planned ? `The weekly plan says: <b${dir(planned)}>${esc(planned.slice(0, 160))}</b>. ` : ""}If he is teaching something else, turn this visit into a warning. Today's task then counts as done by the warning, and you can visit him again another day.</p>
+      <label class="f" for="offwhat">What he is teaching instead (optional)</label><input id="offwhat" placeholder="e.g. a revision sheet from another unit">
+      <div class="btns"><button class="btn" data-act="v2warn" style="background:var(--bad)">${st._v2w ? "Tap again to switch to a warning" : "Switch to a warning"}</button></div></div>`;
+    const anchor = V.step === 0 ? (document.getElementById("lescard") || document.getElementById("lessonbox")) : view.querySelector(".btns");
+    if (anchor) anchor.insertAdjacentHTML(V.step === 0 ? "afterend" : "beforebegin", html);
+  }
+};
+/* 5: visit → warning */
+const REASON_OFF = { en: "Lesson on the board not aligned with the weekly plan", ar: "عدم التوافق بين الدرس المعروض على السبورة والخطة الأسبوعية" };
+function visitToWarning(what) {
+  const V = st.V; const t = teacherOf(V); const ar = /arab/i.test(t.lang || "");
+  const r = st.lesson[lessonKey(V)]; const planned = r && r.plan && r.plan.topic ? r.plan.topic : "";
+  if (st.school !== V.school) { st.school = V.school; header(); }
+  newNotice(V.teacher, "warning");
+  const N = st.N; N.reasons = [REASON_OFF[ar ? "ar" : "en"]];
+  N.note = ar ? [planned ? `الدرس المقرر في الخطة الأسبوعية: ${planned}.` : "", what ? `الدرس المقدَّم في الحصة: ${what}.` : "", `(${V.grade || ""} ${V.period || ""} – ${V.date})`].filter(Boolean).join(" ")
+    : [planned ? `Lesson in the weekly plan: ${planned}.` : "", what ? `Lesson taught: ${what}.` : "", `(${V.grade || ""} ${V.period || ""}, ${nice(V.date)})`].filter(Boolean).join(" ");
+  N.fromVisit = { school: V.school, date: V.date, teacher: V.teacher }; N.back = "home"; noticeText(N); render();
+}
+const _recordNotice22 = recordNotice;
+recordNotice = async function (N, via) {
+  await _recordNotice22(N, via);
+  if (N.done.track && N.fromVisit && !N.fromVisit.marked) {
+    N.fromVisit.marked = true; const F = N.fromVisit; const p = (st.plan || {})[F.school];
+    const r = p && p.planned && p.planned.find(x => x.teacher === F.teacher && x.date === F.date && x.type === "Class visit");
+    if (r) { st.doneLoc[tKey(F.school, r)] = true; st.taskNote[tKey(F.school, r)] = "warning"; r.status = "Warning"; }
+    api("planMark", { school: F.school, date: F.date, teacher: F.teacher, type: "Class visit", done: true, status: "Warning" }).catch(() => { });
+    if (st.V && st.V.teacher === F.teacher && st.V.date === F.date) { st.V = null; save(); }
+    st.msg.ntrack = (st.msg.ntrack || "") + " Today's visit task is marked done by this warning.";
+  }
+};
+/* 2: never lose a visit, walkthrough or follow-up in progress */
+const started = o => !!o && !(o.done && o.done.tracker) && (o.step > 0 || Object.keys((o.data || {}).ratings || {}).length > 0 || (o.items || []).some(i => i.st) || !!o.startedAt && o.kind === "follow");
+function toast(msg) { let el = document.getElementById("toast9"); if (!el) { el = document.createElement("div"); el.id = "toast9"; el.style.cssText = "position:fixed;left:12px;right:12px;bottom:84px;z-index:99;background:var(--ink);color:var(--bg);padding:12px 14px;border-radius:14px;font-size:14px;box-shadow:0 6px 20px #0004"; document.body.appendChild(el); } el.textContent = msg; el.style.display = "block"; clearTimeout(el._t); el._t = setTimeout(() => el.style.display = "none", 4500); }
+function resumeDraft(kind) { const o = kind === "visit" ? st.V : kind === "walk" ? st.W : st.F; if (!o) return false; if (o.school !== st.school) { st.school = o.school; header(); } st.view = kind; render(); window.scrollTo(0, 0); return true; }
+const guard = (kind, fn) => function (...a) {
+  const name = kind === "follow" ? a[1] : a[0]; const o = kind === "visit" ? st.V : kind === "walk" ? st.W : st.F;
+  if (started(o)) { resumeDraft(kind); toast(o.teacher === name ? `Your ${kind === "follow" ? "follow-up" : kind === "walk" ? "walkthrough" : "visit"} with ${o.teacher} is still open — carry on where you stopped.` : `You have an unfinished ${kind === "follow" ? "follow-up" : kind === "walk" ? "walkthrough" : "visit"} with ${o.teacher}. Finish it or tap ✕ Close first.`); return; }
+  return fn.apply(this, a);
+};
+newVisit = guard("visit", newVisit); newWalk = guard("walk", newWalk); newFollow = guard("follow", newFollow);
+const saveAll = () => { try { save(); save21(); } catch (e) { } };
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") saveAll(); });
+window.addEventListener("pagehide", saveAll);
+setInterval(() => { if (["visit", "walk", "follow"].includes(st.view)) saveAll(); }, 15000);
+/* back button: stays in the app; inside a visit it keeps the visit open */
+try { history.replaceState({ n: 0 }, ""); history.pushState({ n: 1 }, ""); } catch (e) { }
+window.addEventListener("popstate", () => {
+  if (st.view === "home") return;   // a second Back on Home closes Nabd as usual
+  try { history.pushState({ n: 1 }, ""); } catch (e) { }
+  const o = st.view === "visit" ? st.V : st.view === "walk" ? st.W : st.view === "follow" ? st.F : null;
+  if (o && !(o.done && o.done.tracker)) { saveAll(); toast("Saved. Your " + (st.view === "follow" ? "follow-up" : st.view === "walk" ? "walkthrough" : "visit") + " stays open — tap ✕ Close when you really want to leave it."); return; }
+  st.view = "home"; render(); window.scrollTo(0, 0);
+});
+const _boot22 = boot;
+boot = function () {
+  _boot22();
+  if (!ready()) return;
+  const kind = started(st.F) ? "follow" : started(st.V) ? "visit" : started(st.W) ? "walk" : null;
+  if (kind && st.view !== "meeting") { resumeDraft(kind); setTimeout(() => toast("Welcome back — your " + (kind === "follow" ? "follow-up" : kind === "walk" ? "walkthrough" : "visit") + " was saved. Carry on where you stopped."), 800); }
+};
+view.addEventListener("click", e => {
+  const b = e.target.closest("[data-act]"); if (!b) return;
+  if (b.dataset.act === "v2warn") { if (!st._v2w) { st._v2w = 1; b.textContent = "Tap again to switch to a warning"; setTimeout(() => { st._v2w = 0; }, 6000); return; } st._v2w = 0; visitToWarning(($("#offwhat") || {}).value || ""); }
+});
 
 /* ---------- boot ---------- */
 function boot() {
