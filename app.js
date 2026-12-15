@@ -1687,7 +1687,7 @@ function renderAttend(d) {
     return `<div class="item" style="cursor:default;display:block"><div class="row" style="justify-content:space-between;align-items:center;flex-wrap:nowrap"><div style="min-width:0"><b${dir(t.name)}>${esc(t.name)}</b><div class="small mut">${esc(t.subject)}${n ? ` · <span style="color:var(--bad)">🚫 ${n} day${n > 1 ? "s" : ""} absent this year</span>` : ""}</div></div>
       <div class="row" style="gap:6px;flex-wrap:nowrap"><button class="chip" data-act="atog" data-t="${esc(t.name)}" data-v="0" aria-pressed="${!m}">Present</button><button class="chip" data-act="atog" data-t="${esc(t.name)}" data-v="1" aria-pressed="${!!m}" style="${m ? "background:var(--bad);color:#fff;border-color:var(--bad)" : ""}">Absent</button></div></div>
       ${m ? `<div class="chips" style="margin-top:8px">${EXC.map(([v, l]) => `<button class="chip" data-act="aexc" data-t="${esc(t.name)}" data-v="${v}" aria-pressed="${m.excuse === v}">${l}</button>`).join("")}</div><input data-att="${esc(t.name)}" value="${esc(m.note || "")}" placeholder="Note (optional)" style="margin-top:6px">
-      ${m.saved ? `<p class="small mut" style="margin:4px 0 0">Saved${m.saved.emailed ? " · emailed " + esc(m.saved.emailed) : ""}${m.saved.replyAt ? " · <span style='color:var(--ok)'>replied</span>" : m.saved.emailed ? " · waiting for his reply" : ""}</p>${m.saved.reply ? `<p class="small"${dir(m.saved.reply)}><b>His plan:</b> ${esc(m.saved.reply)}</p>` : ""}` : ""}` : ""}</div>`; };
+      ${m.saved ? `<p class="small mut" style="margin:4px 0 0">Saved${m.saved.emailed ? " · emailed " + esc(m.saved.emailed) : ""}${m.saved.replyAt ? " · <span style='color:var(--ok)'>replied</span>" : m.saved.emailed ? " · waiting for his reply" : ""}</p>${m.saved.reply ? `<p class="small"${dir(m.saved.reply)}><b>His plan:</b> ${esc(m.saved.reply)}</p>` : ""}${retBox(t, m.saved, A)}` : ""}` : ""}</div>`; };
   view.innerHTML = `<button class="chip" data-act="gotab" data-v="home">← Home</button><h1>🗓️ Teacher attendance</h1>
   <div class="chips" style="margin:6px 0">${["nahda", "amjad"].map(x => `<button class="chip" data-act="attschool" data-k="${x}" aria-pressed="${x === k}">${esc(SCHOOLS[x].short)}${attTakenOn(x, A.date) ? " ✓" : ""}</button>`).join("")}</div>
   <div class="sel" style="grid-template-columns:1fr 1fr"><div><label class="f" for="attd">Date</label><input id="attd" type="date" value="${esc(A.date)}"></div><div><label class="f">Week</label><p class="small" style="margin:10px 0 0">${esc((wk || "").slice(0, 26))}</p></div></div>
@@ -2018,6 +2018,132 @@ boot = function () {
 view.addEventListener("click", e => {
   const b = e.target.closest("[data-act]"); if (!b) return;
   if (b.dataset.act === "v2warn") { if (!st._v2w) { st._v2w = 1; b.textContent = "Tap again to switch to a warning"; setTimeout(() => { st._v2w = 0; }, 6000); return; } st._v2w = 0; visitToWarning(($("#offwhat") || {}).value || ""); }
+});
+
+
+/* ---------- update 23: tomorrow's tasks, coordinator badge and summaries, teacher's day, back-after-absence email ---------- */
+const nextSD = from => { let s = addDays(from || todayIso(), 1); for (let i = 0; i < 40; i++) { if (isSchoolDay(s)) return s; s = addDays(s, 1); } return s; };
+const isArL = t => /arab/i.test((t && t.lang) || "Arabic");
+function coordMap(k) { const m = {}; Object.entries(((st.data[k] || {}).coords) || {}).forEach(([dp, n]) => { if (n) (m[n] = m[n] || []).push(dp); }); return m; }
+const cobadge = depts => `<span class="cob" title="Coordinator · ${esc(depts.join(", "))}">⭐ Coordinator</span>`;
+
+/* 1. tomorrow's tasks on the home screen from 6 pm */
+st.tomP = {};
+function tomCard() {
+  if (new Date().getHours() < 18) return "";
+  const date = nextSD(); const k = schoolOfDay(new Date(date + "T12:00:00")); if (!k) return "";
+  const key = k + "|" + date; const p = st.tomP[key];
+  if (p === undefined) { st.tomP[key] = null; api("visitPlan", { school: k, date }).then(r => { st.tomP[key] = r; if (st.view === "home") render(); }).catch(e => { st.tomP[key] = { error: oldApi(e) }; if (st.view === "home") render(); }); }
+  const head = `<div class="row" style="justify-content:space-between;align-items:center"><h2 style="margin:0">🌙 Tomorrow's tasks</h2><span class="tag">${esc(WDL[dayOf(date)])} · ${esc(SCHOOLS[k].short)}</span></div><p class="small mut" style="margin:4px 0 8px">${esc(nice(date))}${date !== addDays(todayIso(), 1) ? " · next school day" : ""}</p>`;
+  const item = (ic, b, sub) => `<div class="item" style="cursor:default"><div style="min-width:0"><b>${ic} ${b}</b>${sub ? `<div class="small mut">${sub}</div>` : ""}</div></div>`;
+  let body = "";
+  if (!p) body = `<p class="small mut">Reading tomorrow's plan…</p>`;
+  else if (p.error) body = `<p class="status err">${esc(p.error)}</p>`;
+  else if (p.off) body = `<p class="mut">No class visits: ${esc(p.off.en || "")}.</p>`;
+  else {
+    const rows = [item("🗓️", "Teacher attendance · " + esc(SCHOOLS[k].short), "First thing in the morning")];
+    (p.planned || []).forEach(r => rows.push(item(isFollowT(r.type) ? FU_ICON : "🏫", `${isFollowT(r.type) ? "Follow-up" : "Visit"}: <span${dir(r.teacher)}>${esc(r.teacher)}</span>`, `P${esc(r.period)} · ${esc(String(r.time).replace(/\s/g, ""))} · ${esc(r.cls)}`)));
+    const pn = (p.planned || []).map(r => r.teacher);
+    (p.followups || []).filter(f => !pn.includes(f.teacher)).forEach(f => rows.push(item(FU_ICON, `Follow-up due: <span${dir(f.teacher)}>${esc(f.teacher)}</span>`, "Due since " + esc(nice(f.date)))));
+    if (!(p.planned || []).length) (p.items || []).slice(0, 3).forEach(i => rows.push(item("💡", `Suggested visit: <span${dir(i.teacher)}>${esc(i.teacher)}</span>`, `P${esc(i.lesson.period)} · ${esc(String(i.lesson.time).replace(/\s/g, ""))} · ${esc(i.lesson.cls)} · ${esc((i.why || []).join(", "))}`)));
+    body = rows.join("") + (k !== st.school ? `<div class="btns"><button class="btn alt" data-act="tomgo" data-k="${k}">Open ${esc(SCHOOLS[k].short)}</button></div>` : "");
+  }
+  return `<div class="card" id="tomcard" style="border:2px solid var(--t5i)">${head}${body}</div>`;
+}
+
+/* 3. the teacher's day in his profile */
+st.tday = {}; st.tdWhich = "today";
+function tdayCard(d, t) {
+  const date = st.tdWhich === "next" ? nextSD() : todayIso(); const key = st.school + "|" + t.name + "|" + date; const R = st.tday[key];
+  if (R === undefined) { st.tday[key] = null; api("teacherDay", { school: st.school, teacher: t.name, date }).then(r => { st.tday[key] = r; if (st.view === "profile" && st.teacher === t.name) render(); }).catch(e => { st.tday[key] = { error: oldApi(e) }; if (st.view === "profile") render(); }); }
+  const chips = `<div class="chips" style="margin:6px 0"><button class="chip" data-act="tdw" data-v="today" aria-pressed="${st.tdWhich !== "next"}">Today</button><button class="chip" data-act="tdw" data-v="next" aria-pressed="${st.tdWhich === "next"}">Next school day</button></div>`;
+  let body = "";
+  if (!isSchoolDay(date)) body = `<p class="mut">No school on ${esc(nice(date))}.</p>`;
+  else if (!R) body = `<p class="small mut">Reading his timetable and weekly plan…</p>`;
+  else if (R.error) body = `<p class="status err">${esc(R.error)}</p>`;
+  else {
+    const today = date === todayIso(); const nowM = new Date().getHours() * 60 + new Date().getMinutes();
+    const mine = [];
+    if (R.absent) mine.push(`<div class="status err">🚫 Recorded absent (${esc(R.absent.excuse)})${/^(Partial|Late)/.test(R.absent.status || "") ? " · " + esc(R.absent.status) : ""}</div>`);
+    (R.plan || []).forEach(p => { const fu = isFollowT(p.type); mine.push(`<div class="item" style="cursor:default"><div><b>${fu ? FU_ICON + " Follow-up" : "🏫 Class visit"} (your plan)</b><div class="small mut">P${esc(p.period)} · ${esc(String(p.time).replace(/\s/g, ""))} · ${esc(p.cls)} · ${esc(p.status)}</div></div>${today && p.status !== "Done" ? `<button class="chip" data-act="${fu ? "startfollow" : "startvisit"}" data-k="${st.school}" data-t="${esc(t.name)}">Start</button>` : ""}</div>`); });
+    if (!(R.plan || []).some(p => isFollowT(p.type))) (R.fus || []).forEach(f => mine.push(`<div class="item" style="cursor:default"><div><b>${FU_ICON} Follow-up due</b><div class="small mut">Since ${esc(nice(f.date))}${f.goal ? " · " + esc(f.goal) : ""}</div></div>${today ? `<button class="chip" data-act="startfollow" data-k="${st.school}" data-t="${esc(t.name)}">Start</button>` : ""}</div>`));
+    (R.peers || []).forEach(p => mine.push(`<div class="item" style="cursor:default"><div><b>🤝 Peer visit · ${p.role === "host" ? "hosts " + esc(p.visitor) : "visits " + esc(p.host)}</b><div class="small mut">P${esc(p.period)} · ${esc(p.time)} · ${esc(p.cls)}${p.areas ? " · " + esc(p.areas) : ""}</div></div></div>`));
+    (R.pending || []).forEach(p => mine.push(`<div class="item" style="cursor:default"><div><b>⏳ Owes a cover plan</b><div class="small mut">For his absence on ${esc(nice(p.date))} · no reply yet</div></div></div>`));
+    const les = (R.lessons || []).map(l => { const r = rangeOf(l); const cur = today && r && r[0] <= nowM && nowM < r[1]; const past = today && r && r[1] <= nowM;
+      return `<div class="item" style="cursor:default;${past ? "opacity:.55" : ""}${cur ? "border-inline-start:4px solid var(--ok);padding-inline-start:8px" : ""}"><div style="min-width:0"><b>P${esc(l.period)} · ${esc(String(l.time).replace(/\s/g, ""))} · ${esc(l.cls)}${cur ? " · now" : ""}</b><div class="small mut"${dir(l.topic || l.subject)}>${esc(l.subject)}${l.topic ? " — " + esc(l.topic) + (l.page ? " (" + esc(l.page) + ")" : "") : ""}</div></div></div>`; }).join("");
+    body = (mine.length ? `<h3 style="margin:8px 0 4px">Tasks</h3>${mine.join("")}` : `<p class="small mut">No visits, follow-ups, peer visits or replies due.</p>`) +
+      `<h3 style="margin:10px 0 4px">His lessons (${(R.lessons || []).length})</h3>${les || `<p class="small mut">No lessons in the timetable.</p>`}` +
+      `<div class="btns"><button class="btn alt" data-act="tdwa" data-t="${esc(t.name)}" data-d="${date}">📤 Send him his day on WhatsApp</button></div>`;
+  }
+  return `<div class="card" id="tdcard"><h2 style="margin:0">📋 His day · ${esc(nice(date))}</h2>${chips}${body}</div>`;
+}
+function tdayText(t, R) {
+  const ar = isArL(t); const nm = ar ? t.name : (t.en || t.name); const day = ar ? ({ Sun: "الأحد", Mon: "الاثنين", Tue: "الثلاثاء", Wed: "الأربعاء", Thu: "الخميس" }[dayOf(R.date)] || "") : WDL[dayOf(R.date)];
+  const L = [ar ? `الأستاذ الفاضل/ ${nm}، السلام عليكم ورحمة الله وبركاته` : `Dear Mr. ${nm},`, ar ? `مهامكم يوم ${day} ${R.date}:` : `Your tasks for ${day} ${R.date}:`];
+  if ((R.lessons || []).length) { L.push(ar ? "📚 حصصكم:" : "📚 Your lessons:"); R.lessons.forEach(l => L.push(`• ${ar ? "الحصة" : "P"}${l.period} (${String(l.time).replace(/\s/g, "")}) · ${l.cls} · ${l.subject}${l.topic ? " – " + l.topic : ""}`)); }
+  (R.peers || []).forEach(p => L.push(p.role === "host" ? (ar ? `🤝 تستقبلون الزميل ${p.visitor} في الحصة ${p.period} (${p.cls})${p.areas ? " – للاطلاع على: " + p.areas : ""}` : `🤝 Your colleague ${p.visitor} visits your lesson, P${p.period} (${p.cls})${p.areas ? " – to see: " + p.areas : ""}`) : (ar ? `🤝 حضور حصة الزميل ${p.host} في الحصة ${p.period} (${p.cls})${p.areas ? " – ركّزوا على: " + p.areas : ""}` : `🤝 Visit ${p.host}'s lesson, P${p.period} (${p.cls})${p.areas ? " – focus on: " + p.areas : ""}`)));
+  (R.pending || []).forEach(p => L.push(ar ? `⏳ نرجو إرسال خطة تعويض حصص غياب يوم ${p.date} (بالرد على البريد المرسل).` : `⏳ Please send your cover plan for your absence on ${p.date} (reply to my email).`));
+  L.push(ar ? "مع التحية،\n" + OBS.ar : "Kind regards,\n" + OBS.name + " – " + OBS.role);
+  return L.join("\n");
+}
+
+/* 5. back after a recorded absence */
+st.AR = null;
+function retBox(t, sv, A) {
+  if (!sv || !sv.emailed) return "";
+  const done = /^(Partial|Late)/.test(sv.status || "");
+  if (done) return `<p class="small" style="margin:4px 0 0;color:var(--ok)">↩ ${esc(sv.status)}</p>`;
+  const R = st.AR && st.AR.t === t.name && st.AR.date === A.date ? st.AR : null;
+  if (!R) return `<button class="chip" data-act="arstart" data-t="${esc(t.name)}" style="margin-top:6px">↩ He came in later – send a follow-up email</button>`;
+  const d = st.data[A.k]; const les = (d.tt || []).filter(x => x.teacher === t.name && x.day === dayOf(A.date)).sort((a, b) => +a.period - +b.period);
+  return `<div class="card" style="margin-top:8px;border:2px solid var(--ok)"><b class="small">When did he arrive?</b><div class="chips" style="margin-top:6px">
+    <button class="chip" data-act="arfrom" data-v="0" aria-pressed="${R.from === 0}">Before his first lesson · missed none</button>
+    ${les.slice(1).map(l => `<button class="chip" data-act="arfrom" data-v="${esc(l.period)}" aria-pressed="${R.from === +l.period}">From P${esc(l.period)} · ${esc(String(l.time).replace(/\s/g, ""))} · missed ${les.filter(x => +x.period < +l.period).length}</button>`).join("")}</div>
+    ${R.from == null ? "" : R.prev ? `<p class="small mut" style="margin:8px 0 4px">To ${esc(R.prev.to || "— no email address —")} · <b>${esc(R.prev.subject)}</b></p><div class="repv" style="background:var(--bg);border-radius:12px;max-height:320px;overflow:auto">${R.prev.html}</div>
+      <div class="btns"><button class="btn green" data-act="arsend">Send the follow-up email</button><button class="btn alt" data-act="arx">Cancel</button></div>` : `<p class="small mut">Preparing the email…</p>`}${msgBox("ar")}</div>`;
+}
+
+/* 6 + badge styles */
+document.head.insertAdjacentHTML("beforeend", `<style>.seg{display:grid!important;grid-template-columns:1fr 1fr;gap:8px}.seg button{flex:1 1 auto!important;width:100%;justify-content:center}
+.cob{display:inline-block;font-size:11px;font-weight:700;background:#fff1c2;color:#6b4e00;border-radius:999px;padding:2px 8px;margin-inline-start:6px;vertical-align:middle;white-space:nowrap}</style>`);
+
+const _homeExtras23 = homeExtras;
+homeExtras = function () {
+  _homeExtras23();
+  if (!document.getElementById("tomcard")) { const c = tomCard(); if (c) { const a = document.getElementById("taskcard") || view.querySelector(".kpis"); if (a) a.insertAdjacentHTML("beforebegin", c); else view.insertAdjacentHTML("afterbegin", c); } }
+};
+const _coordCard23 = coordCard;
+coordCard = function (V) {
+  const d = st.data[V.school]; const dept = deptOf(V.subject || teacherOf(V).subject); const c = (d.coords || {})[dept];
+  if (!c) return `<div class="card" id="cocard"><span class="small">⚠️ No ${esc(dept)} coordinator is set at ${esc(SCHOOLS[V.school].short)}, so no summary can be sent. </span><button class="chip" data-act="gotab" data-v="coords">Set the coordinator</button></div>`;
+  return _coordCard23(V).replace("Coordinator summary to", "Summary goes to the coordinator").replace(/\(([^)]*)\)<\/span>/, "($1) · sent automatically when you save</span>");
+};
+const _afterRender23 = afterRender;
+afterRender = function () {
+  _afterRender23();
+  const cm = coordMap(st.school);
+  if (Object.keys(cm).length) view.querySelectorAll("b, h1").forEach(el => { if (el.querySelector(".cob")) return; const n = el.textContent.trim(); if (cm[n]) el.insertAdjacentHTML("beforeend", cobadge(cm[n])); });
+  if (st.view === "profile" && !document.getElementById("tdcard")) { const d = st.data[st.school]; const t = d && d.teachers.find(x => x.name === st.teacher); const k = view.querySelector(".kpis"); if (t && k) k.insertAdjacentHTML("afterend", tdayCard(d, t)); }
+  if (st.view === "coords" && !document.getElementById("conone")) {
+    const d = st.data[st.school]; if (d && d.teachers) { const depts = [...new Set(d.teachers.map(t => deptOf(t.subject)))]; const miss = depts.filter(dp => !(d.coords || {})[dp]);
+      const c = view.querySelector(".card"); if (c) c.insertAdjacentHTML("afterbegin", `<div id="conone" class="status ${miss.length ? "err" : "ok"}" style="margin-bottom:8px">${miss.length ? `⚠️ No coordinator yet for: ${miss.map(esc).join(", ")}. Visits in these departments can't send a summary.` : "✓ Every department has a coordinator. Each class visit, walkthrough and follow-up sends him a summary automatically when you save it."}</div>`); }
+  }
+};
+view.addEventListener("click", async e => {
+  const b = e.target.closest("[data-act]"); if (!b || b.disabled) return; const a = b.dataset.act;
+  try {
+    if (a === "tomgo") { st.school = b.dataset.k; header(); st.view = "home"; render(); }
+    else if (a === "tdw") { st.tdWhich = b.dataset.v; render(); }
+    else if (a === "tdwa") { const d = st.data[st.school]; const t = d.teachers.find(x => x.name === b.dataset.t); const R = st.tday[st.school + "|" + t.name + "|" + b.dataset.d]; if (!R || R.error) return;
+      window.open("https://wa.me/" + (waNumber(t.mobile) || "") + "?text=" + encodeURIComponent(tdayText(t, R)), "_blank"); }
+    else if (a === "arstart") { st.AR = { t: b.dataset.t, date: st.AT.date, from: null, prev: null }; st.msg.ar = ""; render(); }
+    else if (a === "arx") { st.AR = null; render(); }
+    else if (a === "arfrom") { const R = st.AR; R.from = +b.dataset.v; R.prev = null; render();
+      const P = await api("absReturn", { school: st.AT.k, date: R.date, teacher: R.t, from: R.from, dryRun: true }); if (st.AR === R) { R.prev = P; render(); } }
+    else if (a === "arsend") { const R = st.AR; b.disabled = true; st.msg.ar = "Sending…"; st.msg.arErr = 0; render();
+      const r = await api("absReturn", { school: st.AT.k, date: R.date, teacher: R.t, from: R.from }); const d = st.data[st.AT.k]; d.att = parseAtt(r); st.AT = null; st.AR = null;
+      st.msg.att = `Follow-up email sent to ${r.sentTo}${r.missed ? ` – he is asked how he will cover the ${r.missed} lesson${r.missed > 1 ? "s" : ""} he missed.` : " – no cover plan needed."}`; st.msg.attErr = 0; render(); }
+  } catch (x) { if (/^ar/.test(a)) { st.msg.ar = oldApi(x); st.msg.arErr = 1; } else { st.msg.att = oldApi(x); st.msg.attErr = 1; } render(); }
 });
 
 /* ---------- boot ---------- */
