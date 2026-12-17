@@ -985,6 +985,7 @@ async function updateTracker(V) {
   const visit = JSON.parse(JSON.stringify(V)); visit.toolLabel = T.label || T.title; visit.planGoal = V.plan ? V.plan.goal : "";
   const log = [V.date, V.week, V.teacher, V.subject || teacherOf(V).subject || "", V.toolId === "walk" ? "Walkthrough" : "Class visit", T.label || T.title, sm.text, sm.s5 == null ? "" : sm.s5, V.tracker ? V.tracker.s : "", V.tracker ? V.tracker.a : "", V.toolId === "walk" ? (V.data.debrief.next || "") : ((V.plan && V.plan.goal) || (V.tracker && V.tracker.p) || ""), V.followUp || "", "", OBS.name, V.toolId === "walk" ? (V.data.debrief.praise || "") : (V.topic || "")];
   const r = await api("writeVisit", { school: V.school, week: V.week, teacher: V.teacher, kind: V.toolId === "walk" ? "walk" : "visit", obs: V.toolId === "walk" ? null : sm.s5, tracker: V.tracker || {}, checklist, log, visit });
+  coordFromDone(V, r.done || []);
   return r.done || [];
 }
 async function saveVisitDb() { loadVisits(); }
@@ -1302,7 +1303,10 @@ view.addEventListener("click", async e => {
       try { st.tres[k] = await api("teacherResults", { school: st.school, teacher: st.teacher }); if (!st.tres[k].n) st.tres[k] = { error: "No students found for this teacher in the student tracker." }; } catch (x) { st.tres[k] = { error: oldApi(x) }; } render(); }
     else if (a === "remed") { const k = st.school + "|" + st.teacher; const TR = st.tres[k];
       if (!TR.confirm) { TR.confirm = true; st.msg.remed = `The plan with ${TR.risk.length} students below 60% will be emailed to the teacher.`; st.msg.remedErr = 0; render(); return; }
-      b.disabled = true; const r = await api("remedial", { school: st.school, teacher: st.teacher }); TR.confirm = false; st.msg.remed = "Remedial plan emailed to " + r.to + "."; render(); }
+      b.disabled = true; st.msg.remed = "Sending the remedial plan…"; st.msg.remedErr = 0; render();
+      try { const r = await api("remedial", { school: st.school, teacher: st.teacher }); TR.confirm = false; TR.noEmail = false; st.msg.remed = "✓ Remedial plan emailed to " + r.to + " – he is asked to send his plan within a week."; st.msg.remedErr = 0; }
+      catch (x) { TR.confirm = false; TR.noEmail = /email/i.test(errText(x)); st.msg.remed = TR.noEmail ? "No email address for this teacher yet – add it below, then send again." : "Not sent: " + oldApi(x); st.msg.remedErr = 1; }
+      render(); }
     else if (a === "sv" || a === "svr") { const V = st.V; const sv = V.data.sv = V.data.sv || {}; const i = +b.dataset.i; const c = sv[i] = sv[i] || [0, 0]; if (a === "svr") sv[i] = [0, 0]; else c[+b.dataset.v]++; V.data.svq = SVQ[(tool(V) || {}).rtl ? "ar" : "en"]; save(); render(); }
     else if (a === "mic") startMic(b);
   } catch (x) {
@@ -2146,6 +2150,189 @@ view.addEventListener("click", async e => {
   } catch (x) { if (/^ar/.test(a)) { st.msg.ar = oldApi(x); st.msg.arErr = 1; } else { st.msg.att = oldApi(x); st.msg.attErr = 1; } render(); }
 });
 
+
+/* ---------- update 24: server version check, SSE department, sweep reminder, academic calendar, faster "His day", Academic Director profile ---------- */
+const APP_VER = 24;
+DEPTS.unshift(["Social Studies (English)", "الدراسات الاجتماعية (إنجليزي)", /\bsse\b|social\s*studies\s*(e\b|\(?\s*english|[–-]\s*english)/i]);
+const SWEEP_DAY = { amjad: "Tue", nahda: "Thu" };
+/* MSC academic calendar 2026–2027 (dates as printed in the calendar) */
+const ACAD = [
+  ["2026-12-19", "2026-12-23", "m", "أسبوع المراجعة وخطط التحسين + تسليم تقارير تحليل الاختبارات المعيارية الثانية", "Review & improvement-plans week + benchmark 2 analysis reports due"],
+  ["2026-12-26", "2027-01-07", "x", "الاختبارات النهائية للفصل الأول – جميع المراحل", "First-semester final exams – all stages"],
+  ["2027-01-06", "2027-01-06", "e", "فطور الموظفين وتكريم المتميزين", "Staff breakfast & recognition of outstanding staff"],
+  ["2027-01-07", "2027-01-07", "m", "تسليم تقارير درجات الطلاب للفصل الأول والتقرير الختامي للأنشطة", "First-semester grade reports & final activities report due"],
+  ["2027-01-10", "2027-01-14", "h", "إجازة منتصف العام", "Mid-year break"],
+  ["2027-01-17", "2027-01-17", "m", "العودة للمدرسة – بداية الفصل الدراسي الثاني", "Back to school – second semester starts"],
+  ["2027-01-19", "2027-01-19", "e", "ذكرى البيعة", "Pledge of Allegiance anniversary"],
+  ["2027-01-20", "2027-01-20", "e", "تكريم متفوقي الفصل الأول", "Honouring first-semester top students"],
+  ["2027-01-24", "2027-01-24", "e", "اليوم العالمي للتعليم", "International Day of Education"],
+  ["2027-01-31", "2027-02-04", "x", "نافس 3 (ثالث وسادس ابتدائي، ثالث متوسط) + برنامج التهيئة الرمضاني", "NAFS 3 (Gr 3, 6, 9) + Ramadan readiness programme"],
+  ["2027-02-08", "2027-02-08", "e", "بداية شهر رمضان المبارك", "Ramadan begins"],
+  ["2027-02-11", "2027-02-11", "m", "تحليل نتائج الاختبار المعياري الثالث (نافس)", "NAFS benchmark 3 results analysis"],
+  ["2027-02-14", "2027-02-18", "x", "بداية الفترة التقويمية الأولى – كويز 1 + التقويم المستمر", "First assessment period – Quiz 1 + continuous assessment"],
+  ["2027-02-21", "2027-02-22", "h", "إجازة يوم التأسيس", "Founding Day holiday"],
+  ["2027-02-25", "2027-02-25", "m", "إرسال تقارير كويز 1", "Quiz 1 reports due"],
+  ["2027-02-28", "2027-03-11", "h", "إجازة عيد الفطر المبارك", "Eid Al-Fitr break"],
+  ["2027-03-14", "2027-03-14", "e", "العودة والمعايدة – يوم العلم السعودي", "Back after Eid – Saudi Flag Day"],
+  ["2027-03-16", "2027-03-16", "e", "اليوم العالمي للرياضيات", "International Day of Mathematics"],
+  ["2027-03-21", "2027-03-21", "e", "اليوم العالمي للسعادة", "International Day of Happiness"],
+  ["2027-03-23", "2027-03-23", "x", "محاكي نافس – ثالث متوسط", "NAFS mock – Grade 9"],
+  ["2027-03-29", "2027-03-29", "x", "محاكي نافس – ثالث وسادس ابتدائي + يوم السعودية الخضراء", "NAFS mock – Grades 3 & 6 + Saudi Green Day"],
+  ["2027-04-04", "2027-04-04", "x", "بداية اختبارات منتصف الفصل الدراسي الثاني", "Second-semester mid-term exams begin"],
+  ["2027-04-08", "2027-04-08", "m", "تقرير تحليل نتائج المحاكي لنافس", "NAFS mock results analysis report"],
+  ["2027-04-20", "2027-04-20", "x", "محاكي التحصيلي – ثاني عشر", "Tahsili mock – Grade 12"],
+  ["2027-04-25", "2027-04-25", "x", "بدء كويز 2 – الفصل الثاني", "Quiz 2 begins – second semester"],
+  ["2027-05-04", "2027-05-06", "e", "حفل ختام الأنشطة وحفلات التخرج", "End-of-year activities & graduation ceremonies"],
+  ["2027-05-09", "2027-05-20", "h", "إجازة عيد الأضحى", "Eid Al-Adha break"],
+  ["2027-06-06", "2027-06-10", "m", "أسبوع المراجعة وخطط التحسين", "Review & improvement-plans week"],
+  ["2027-06-13", "2027-06-24", "x", "الاختبارات النهائية للفصل الثاني", "Second-semester final exams"],
+  ["2027-06-24", "2027-06-24", "m", "اعتماد النتائج واستخراج نتائج الثانوية وبداية الإجازة الصيفية", "Results approved – summer break starts"]
+];
+const ACOL = { x: ["#e6f4ea", "#1e7b3a", "📝"], m: ["#e5f0f3", "#0f5c63", "📌"], e: ["#eef6fb", "#2a6f97", "🎉"], h: ["#eceff3", "#52606d", "🏖️"] };
+function eventsAhead(days) { const t = todayIso(), end = addDays(t, days); return ACAD.filter(e => e[1] >= t && e[0] <= end); }
+function inDays(isoD) { const n = Math.round((new Date(isoD + "T12:00:00") - new Date(todayIso() + "T12:00:00")) / 864e5); return n <= 0 ? "now" : n === 1 ? "tomorrow" : "in " + n + " days"; }
+function eventsCard() {
+  const ev = eventsAhead(14); if (!ev.length) return "";
+  return `<div class="card" id="evcard"><h2 style="margin-top:0">📅 Academic calendar · coming up</h2>${ev.map(e => { const c = ACOL[e[2]]; const on = e[0] <= todayIso();
+    return `<div class="item" style="cursor:default;background:${c[0]};border-radius:12px;padding:8px 10px;margin-bottom:6px"><div style="min-width:0"><b dir="rtl" style="color:${c[1]}">${c[2]} ${esc(e[3])}</b><div class="small mut">${esc(e[4])} · ${esc(nice(e[0]))}${e[1] !== e[0] ? " – " + esc(nice(e[1])) : ""}</div></div><span class="tag" style="color:${c[1]}">${on ? "now" : inDays(e[0])}</span></div>`; }).join("")}</div>`;
+}
+
+/* server version + sweep status for each school */
+st.srvOld = false;
+async function status24(k) {
+  try { const X = await api("status24", { school: k }); st.srvVer = X.ver; st.srvOld = X.ver < APP_VER; const d = st.data[k]; if (d) { d.sweep = X.sweep || {}; d.curW = X.current; d.coords = Object.assign({}, d.coords || {}, X.coords || {}); } if (st.school === k) render(); }
+  catch (e) { if (/Unknown action/i.test(errText(e))) { st.srvOld = true; render(); } }
+}
+const _loadSchool24 = loadSchool;
+loadSchool = async function (k) { const r = await _loadSchool24(k); status24(k); return r; };
+function coordFromDone(V, done) {
+  const m = done.find(x => /^Coordinator summary/i.test(x)) || done.find(x => /^No coordinator set|No email address for the coordinator/i.test(x)); if (!m) return;
+  V.done = V.done || {}; if (/→/.test(m)) { V.done.coord = true; st.msg.coord = "✓ Summary sent to the coordinator " + m.split("→")[1].trim() + "."; st.msg.coordErr = 0; }
+  else if (/already sent/i.test(m)) { V.done.coord = true; st.msg.coord = "✓ " + m + "."; st.msg.coordErr = 0; }
+  else { st.msg.coord = m + "."; st.msg.coordErr = 1; }
+}
+const _coordNotify24 = coordNotify;
+coordNotify = async function (V) { if (V.done && V.done.coord) return; if (st.srvOld) { st.msg.coord = "Coordinator summary not sent: your Apps Script is on an older version (see the red note at the top)."; st.msg.coordErr = 1; return; } return _coordNotify24(V); };
+
+/* weekly sweep task + 12:30 reminder */
+const sweepDue = k => { const d = st.data[k]; if (!d || !d.sweep || !d.curW) return null; return !d.sweep[d.curW]; };
+function sweepItem() {
+  const k = st.school; const t = todayIso(); const wd = dayOf(t); if (!isSchoolDay(t)) return "";
+  const order = ["Sun", "Mon", "Tue", "Wed", "Thu"]; if (order.indexOf(wd) < order.indexOf(SWEEP_DAY[k])) return "";
+  const due = sweepDue(k); if (due == null) return ""; const late = new Date().getHours() * 60 + new Date().getMinutes() >= 750;
+  return due ? `<div class="item" id="swtask" style="cursor:default;${late ? "border:2px solid var(--warn);border-radius:12px;padding:8px" : ""}"><div><b>🧹 Weekly sweep · ${esc(SCHOOLS[k].short)}</b><div class="small mut">${wd === SWEEP_DAY[k] ? "Today at 12:30" : "Was due " + WDL[SWEEP_DAY[k]] + " 12:30"} · before the 2 pm weekly report</div></div><button class="chip" data-act="gosweep">Open Sweep</button></div>`
+    : `<div class="item" id="swtask" style="cursor:default;opacity:.7"><div><b style="text-decoration:line-through">🧹 Weekly sweep · ${esc(SCHOOLS[k].short)}</b><div class="small mut">Saved for ${esc(st.data[k].curW)}</div></div><span class="tag" style="color:var(--ok)">Done ✓</span></div>`;
+}
+setInterval(() => { try { const k = Object.keys(SWEEP_DAY).find(x => SWEEP_DAY[x] === dayOf(todayIso())); if (!k || !isSchoolDay(todayIso())) return; const n = new Date(); if (n.getHours() * 60 + n.getMinutes() < 750 || !sweepDue(k)) return;
+  const key = "nabd.swn." + todayIso() + k; if (localStorage.getItem(key)) return; localStorage.setItem(key, "1");
+  if (window.Notification && Notification.permission === "granted") new Notification("Nabd · weekly sweep", { body: "12:30 – time for this week's sweep at " + SCHOOLS[k].short + "." });
+  if (st.view === "home") render(); } catch (e) { } }, 60000);
+
+/* "His day": lessons show at once from the timetable; the weekly-plan topics fill in after; finished items are crossed out */
+tdayCard = function (d, t) {
+  const date = st.tdWhich === "next" ? nextSD() : todayIso(); const key = st.school + "|" + t.name + "|" + date; const R = st.tday[key];
+  if (R === undefined && isSchoolDay(date)) { st.tday[key] = null; api("teacherDay", { school: st.school, teacher: t.name, date }).then(r => { st.tday[key] = r; if (st.view === "profile" && st.teacher === t.name) render(); }).catch(e => { st.tday[key] = { error: oldApi(e) }; if (st.view === "profile") render(); }); }
+  const chips = `<div class="chips" style="margin:6px 0"><button class="chip" data-act="tdw" data-v="today" aria-pressed="${st.tdWhich !== "next"}">Today</button><button class="chip" data-act="tdw" data-v="next" aria-pressed="${st.tdWhich === "next"}">Next school day</button></div>`;
+  if (!isSchoolDay(date)) return `<div class="card" id="tdcard"><h2 style="margin:0">📋 His day · ${esc(nice(date))}</h2>${chips}<p class="mut">No school on this day.</p></div>`;
+  const today = date === todayIso(); const nowM = new Date().getHours() * 60 + new Date().getMinutes();
+  const ttl = (d.tt || []).filter(x => x.teacher === t.name && x.day === dayOf(date)).sort((a, b) => +a.period - +b.period);
+  const srv = R && !R.error ? R : null; const topic = l => { const m = srv && (srv.lessons || []).find(x => String(x.period) === String(l.period)); return m ? m : null; };
+  const strike = (done, html) => done ? `<span style="text-decoration:line-through;opacity:.6">${html}</span> <span style="color:var(--ok)">✓</span>` : html;
+  const items = [];
+  if (srv && srv.absent) items.push(`<div class="status err">🚫 Recorded absent (${esc(srv.absent.excuse)})${/^(Partial|Late)/.test(srv.absent.status || "") ? " · " + esc(srv.absent.status) : ""}</div>`);
+  (srv ? srv.plan || [] : []).forEach(p => { const fu = isFollowT(p.type); const done = /done|warning/i.test(p.status);
+    items.push(`<div class="item" style="cursor:default"><div><b>${strike(done, (fu ? FU_ICON + " Follow-up" : "🏫 Class visit") + " (your plan)")}</b><div class="small mut">P${esc(p.period)} · ${esc(String(p.time).replace(/\s/g, ""))} · ${esc(p.cls)} · ${esc(p.status)}</div></div>${today && !done ? `<button class="chip" data-act="${fu ? "startfollow" : "startvisit"}" data-k="${st.school}" data-t="${esc(t.name)}">Start</button>` : ""}</div>`); });
+  const fus = (st.visits || []).filter(v => v.kind !== "meeting" && v.school === st.school && v.teacher === t.name && v.followUp && v.followUp <= date && !v.followDone);
+  if (!(srv && (srv.plan || []).some(p => isFollowT(p.type)))) fus.forEach(f => items.push(`<div class="item" style="cursor:default"><div><b>${FU_ICON} Follow-up due</b><div class="small mut">Since ${esc(nice(f.followUp))}</div></div>${today ? `<button class="chip" data-act="startfollow" data-k="${st.school}" data-t="${esc(t.name)}">Start</button>` : ""}</div>`));
+  (srv ? srv.peers || [] : []).forEach(p => { const r = rangeOf(p); const done = /done/i.test(p.status || "") || (today && r && r[1] <= nowM) || date < todayIso();
+    items.push(`<div class="item" style="cursor:default"><div><b>${strike(done, "🤝 Peer visit · " + (p.role === "host" ? "hosts " + esc(p.visitor) : "visits " + esc(p.host)))}</b><div class="small mut">P${esc(p.period)} · ${esc(p.time)} · ${esc(p.cls)}${p.areas ? " · " + esc(p.areas) : ""}</div></div></div>`); });
+  (srv ? srv.pending || [] : []).forEach(p => items.push(`<div class="item" style="cursor:default"><div><b>⏳ Owes a cover plan</b><div class="small mut">For his absence on ${esc(nice(p.date))} · no reply yet</div></div></div>`));
+  (srv ? srv.replied || [] : []).forEach(p => items.push(`<div class="item" style="cursor:default"><div><b>${strike(true, "Cover plan for " + esc(nice(p.date)))}</b><div class="small mut">Replied ${esc(p.at)}</div></div></div>`));
+  const les = ttl.map(l => { const r = rangeOf(l); const cur = today && r && r[0] <= nowM && nowM < r[1]; const past = (today && r && r[1] <= nowM) || date < todayIso(); const tp = topic(l);
+    return `<div class="item" style="cursor:default;${cur ? "border-inline-start:4px solid var(--ok);padding-inline-start:8px" : ""}"><div style="min-width:0"><b>${strike(past, `P${esc(l.period)} · ${esc(String(l.time).replace(/\s/g, ""))} · ${esc(l.cls)}`)}${cur ? " · now" : ""}</b><div class="small mut"${dir((tp && tp.topic) || l.subject)}>${esc(l.subject)}${tp && tp.topic ? " — " + esc(tp.topic) + (tp.page ? " (" + esc(tp.page) + ")" : "") : !R ? " · reading the weekly plan…" : ""}</div></div></div>`; }).join("");
+  const body = (R && R.error ? `<div class="status err">${esc(R.error)}</div>` : "") +
+    (items.length ? `<h3 style="margin:8px 0 4px">Tasks</h3>${items.join("")}` : R ? `<p class="small mut">No visits, follow-ups, peer visits or replies due.</p>` : "") +
+    `<h3 style="margin:10px 0 4px">His lessons (${ttl.length})</h3>${les || `<p class="small mut">No lessons in the timetable.</p>`}` +
+    `<div class="btns"><button class="btn alt" data-act="tdwa" data-t="${esc(t.name)}" data-d="${date}"${srv ? "" : " disabled"}>📤 Send him his day on WhatsApp</button></div>`;
+  return `<div class="card" id="tdcard"><h2 style="margin:0">📋 His day · ${esc(nice(date))}</h2>${chips}${body}</div>`;
+};
+const _tdayText24 = tdayText;
+tdayText = function (t, R) {
+  const today = R.date === todayIso(); const nowM = new Date().getHours() * 60 + new Date().getMinutes();
+  const R2 = Object.assign({}, R, { lessons: (R.lessons || []).map(l => { const r = rangeOf(l); return (today && r && r[1] <= nowM) ? Object.assign({}, l, { cls: "~" + l.cls, subject: l.subject + "~ ✅" }) : l; }) });
+  let s = _tdayText24(t, R2); (R.replied || []).forEach(p => { s = s.replace(/\n(مع التحية|Kind regards)/, "\n✅ ~" + (isArL(t) ? "خطة التعويض لغياب " : "Cover plan for ") + p.date + "~\n$1"); }); return s;
+};
+
+/* Academic Director profile – tap your photo */
+const STD = [
+  ["coverage", "التغطية الإشرافية", "Supervision coverage", "Every teacher gets at least one class visit in the period", s => [s.visited, s.teachers], "teachers visited"],
+  ["walks", "انتظام الجولات الصفية", "Walkthrough rhythm", "Two walkthroughs on each of your school days", s => [s.walksN, s.dutyDays * 2], "walkthroughs"],
+  ["plan", "الالتزام بخطة الزيارات", "Visit-plan adherence", "Planned visits and follow-ups done on their day (90%+)", s => [s.planDone, s.plan], "plan tasks done"],
+  ["follow", "إغلاق حلقة المتابعة", "Follow-up closure", "Follow-ups completed by their due date (85%+)", s => [s.fuDone, s.fuDue], "follow-ups closed"],
+  ["comm", "التواصل مع المنسقين", "Communication with coordinators", "Each visit, walkthrough and follow-up summarised to the coordinator", s => [Math.min(s.coordSent, s.coordNeed), s.coordNeed], "summaries sent"],
+  ["att", "المساءلة المهنية", "Staff attendance & accountability", "Attendance taken on every school day; absences followed up", s => [s.attDays + s.attReplied, s.dutyDays + s.attEmails], "days taken + replies"],
+  ["data", "القرارات المبنية على البيانات", "Data-driven review", "A weekly sweep saved for every teaching week", s => [s.swDone, s.weeks], "weekly sweeps"],
+  ["grow", "تطوير المعلمين وتحفيزهم", "Developing & recognising teachers", "Appreciations, peer visits, remedial plans and meetings (one per 2 teachers a month)", s => [s.apprN + s.peers + s.remN + s.meetings + s.tomN, Math.max(1, Math.round(s.teachers / 2 * (st._pdays || 30) / 30))], "development actions"]
+];
+const LVL = v => v == null ? ["–", "#8a94a0"] : v >= .9 ? ["Highly effective · متميز", "#1e7b3a"] : v >= .75 ? ["Effective · فعّال", "#2a6f97"] : v >= .5 ? ["Developing · نامٍ", "#b7791f"] : ["Emerging · يحتاج تطوير", "#b42318"];
+const STD_TIP = { coverage: "Book visits for the teachers not seen yet – the monthly plan lists them.", walks: "Keep two short walkthroughs in every school day (use the Walk tab between lessons).", plan: "Start each day from Today's tasks; if a visit slips, change it to a warning or a new date the same day.",
+  follow: "Open the follow-ups due on Home each morning and close them in their week.", comm: "Set a coordinator for every department (More → Coordinators) and keep the summary On.", att: "Take attendance first thing and chase cover-plan replies after one day.",
+  data: "Run the sweep at 12:30 on Tuesday (Al-Amjad) and Thursday (Al-Nahda) before the 2 pm report.", grow: "Send appreciations for strong lessons and arrange a peer visit for each teacher with a clear area to develop." };
+function myRange(p) { const t = todayIso(); if (p === "week") { const d = new Date(t + "T12:00:00"); return [addDays(t, -d.getDay()), t]; } if (p === "month") return [t.slice(0, 8) + "01", t]; return [t >= "2027-01-17" ? "2027-01-17" : "2026-08-23", t]; }
+function renderMe() {
+  header(); st.myP = st.myP || { p: "month", k: "both" }; const P = st.myP; const [from, to] = myRange(P.p); st._pdays = Math.max(1, Math.round((new Date(to + "T12:00:00") - new Date(from + "T12:00:00")) / 864e5) + 1); const key = from + "|" + to; st.myD = st.myD || {};
+  const R = st.myD[key]; if (R === undefined) { st.myD[key] = null; api("myProfile", { from, to }).then(r => { st.myD[key] = r; if (st.view === "me") render(); }).catch(e => { st.myD[key] = { error: oldApi(e) }; if (st.view === "me") render(); }); }
+  const chip = (g, v, l) => `<button class="chip" data-act="mep" data-g="${g}" data-v="${v}" aria-pressed="${P[g] === v}">${l}</button>`;
+  let body = "";
+  if (!R) body = `<p class="mut">Reading your visits, plans, attendance and sweeps in both schools…</p>`;
+  else if (R.error) body = `<div class="status err">${esc(R.error)}</div>`;
+  else {
+    const ks = P.k === "both" ? ["amjad", "nahda"] : [P.k]; const S = {};
+    ks.forEach(k => { const x = R.schools[k]; if (!x || x.error) return; Object.keys(x).forEach(f => { if (typeof x[f] === "number") S[f] = (S[f] || 0) + x[f]; }); });
+    const rows = STD.map(s => { const [n, dn] = s[4](S); const v = dn ? Math.min(1, n / dn) : null; return { s, n, dn, v }; });
+    const vals = rows.filter(r => r.v != null).map(r => r.v); const overall = vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : null; const L = LVL(overall);
+    const best = rows.filter(r => r.v != null).sort((a, b) => b.v - a.v); const strengths = best.slice(0, 2), prio = best.slice(-3).reverse().filter(r => r.v < .9);
+    body = `<div class="card" style="text-align:center"><div style="font-size:44px;font-weight:800;color:${L[1]}">${overall == null ? "–" : Math.round(overall * 100) + "%"}</div><b style="color:${L[1]}">${L[0]}</b>
+      <div class="small mut" style="margin-top:4px">${esc(nice(from))} – ${esc(nice(to))} · ${S.visitsN || 0} visits · ${S.walksN || 0} walkthroughs · ${S.followN || 0} follow-ups · ${S.dutyDays || 0} school days</div></div>
+      <div class="card"><h2 style="margin-top:0">Standards · المعايير</h2>${rows.map(r => { const l = LVL(r.v); return `<div style="margin:10px 0"><div class="row" style="justify-content:space-between;align-items:baseline"><b>${esc(r.s[2])} <span class="small mut" dir="rtl">· ${esc(r.s[1])}</span></b><b style="color:${l[1]}">${r.v == null ? "–" : Math.round(r.v * 100) + "%"}</b></div>
+        <div style="height:8px;background:var(--bg);border-radius:8px;overflow:hidden;margin:4px 0"><div style="height:100%;width:${r.v == null ? 0 : Math.round(r.v * 100)}%;background:${l[1]}"></div></div><div class="small mut">${esc(r.s[3])} · ${r.dn ? `${r.n} of ${r.dn} ${esc(r.s[5])}` : "no data in this period"}</div></div>`; }).join("")}</div>
+      <div class="card"><h2 style="margin-top:0">💪 Strengths</h2>${strengths.map(r => `<p style="margin:4px 0">• <b>${esc(r.s[2])}</b> – ${Math.round(r.v * 100)}%</p>`).join("") || `<p class="mut">–</p>`}
+      <h2>🎯 Priorities for the next weeks</h2>${prio.map(r => `<p style="margin:6px 0">• <b>${esc(r.s[2])}</b> (${Math.round(r.v * 100)}%) – ${esc(STD_TIP[r.s[0]])}</p>`).join("") || `<p class="mut">All standards at 90% or more – keep the rhythm.</p>`}</div>
+      <div class="card"><h2 style="margin-top:0">Evidence</h2><div class="kpis">${[[S.visitsN, "Class visits"], [S.walksN, "Walkthroughs"], [S.followN, "Follow-ups"], [S.apprN, "Appreciations"], [S.warnN, "Warnings"], [S.peers, "Peer visits"], [S.remN, "Remedial plans"], [S.attDays + "/" + (S.dutyDays || 0), "Attendance days"]].map(([v, l]) => `<div class="kpi"><b>${v == null ? 0 : v}</b><span>${l}</span></div>`).join("")}</div>
+      <p class="small mut">Levels: 90%+ Highly effective · 75%+ Effective · 50%+ Developing · below 50% Emerging. Each standard compares what you did with what the role expects for the same days.</p></div>`;
+  }
+  view.innerHTML = `<h1 style="margin-bottom:2px">My profile · ملفي</h1><p class="mut" style="margin-top:0">${esc(OBS.name)} – Academic Director · المدير الأكاديمي</p>
+    <div class="chips">${chip("p", "week", "This week")}${chip("p", "month", "This month")}${chip("p", "term", "Semester to date")}</div><div class="chips" style="margin-top:6px">${chip("k", "both", "Both schools")}${chip("k", "amjad", "Al-Amjad")}${chip("k", "nahda", "Al-Nahda")}</div>${body}
+    <div class="btns"><button class="btn alt" data-act="meback">Back</button></div>`;
+}
+const _renderCore24 = renderCore;
+renderCore = function () { if (ready() && st.view === "me") return renderMe(); return _renderCore24(); };
+document.addEventListener("click", e => { if (e.target.closest("#me")) { st.view = "me"; render(); window.scrollTo(0, 0); } });
+try { document.getElementById("me").style.cursor = "pointer"; } catch (e) { }
+
+const _homeExtras24 = homeExtras;
+homeExtras = function () {
+  _homeExtras24();
+  const tc = document.getElementById("taskcard"); if (tc && !document.getElementById("swtask")) { const s = sweepItem(); if (s) { const h = tc.querySelector("h2"); (h && h.parentElement === tc ? h : tc.firstElementChild).insertAdjacentHTML("afterend", s); } }
+  if (!document.getElementById("evcard")) { const c = eventsCard(); if (c) { const a = document.getElementById("taskcard") || document.getElementById("tomcard"); if (a) a.insertAdjacentHTML("afterend", c); else { const k = view.querySelector(".kpis"); if (k) k.insertAdjacentHTML("beforebegin", c); } } }
+  const tom = document.getElementById("tomcard"); if (tom && !tom.querySelector(".evtom")) { const nd = nextSD(); const ev = ACAD.filter(e => e[0] <= nd && e[1] >= nd); if (ev.length) tom.querySelector("h2").parentElement.insertAdjacentHTML("afterend", ev.map(e => `<div class="small evtom" dir="rtl" style="color:${ACOL[e[2]][1]};margin:2px 0">${ACOL[e[2]][2]} ${esc(e[3])}</div>`).join("")); }
+};
+const _afterRender24 = afterRender;
+afterRender = function () {
+  _afterRender24();
+  if (st.srvOld && !document.getElementById("oldsrv")) view.insertAdjacentHTML("afterbegin", `<div id="oldsrv" class="status err" style="margin-bottom:10px">⚠️ Your Apps Script web app is still running an older version, so coordinator summaries and other new features fail. In Apps Script: <b>Deploy → Manage deployments → ✏️ Edit → Version: New version → Deploy</b>. Saving the code alone is not enough.</div>`);
+  if (st.view === "profile") { const k = [...view.querySelectorAll(".kpi span")].find(x => /Classera lesson prep/.test(x.textContent)); const d = st.data[st.school];
+    if (k && d && d.current && !k.dataset.age) { const w = (k.textContent.match(/W(\d+)/) || [])[1]; const c = ((d.current || "").match(/W(\d+)/) || [])[1]; k.dataset.age = 1; if (w && c && +c - +w >= 2) k.insertAdjacentHTML("beforeend", `<br><span style="color:var(--bad);font-weight:600">last Classera import – ${+c - +w} weeks old</span>`); } }
+  if (st.view === "profile") { const d = st.data[st.school]; const TR = (st.tres || {})[st.school + "|" + st.teacher]; const box = document.getElementById("remmail");
+    if (TR && TR.noEmail && !box) { const b = view.querySelector('[data-act="remed"]'); if (b) b.closest(".btns").insertAdjacentHTML("beforebegin", `<div id="remmail" class="row" style="gap:8px;margin-top:8px"><input id="remem" type="email" placeholder="teacher@email.com" autocapitalize="off" style="flex:1"><button class="btn alt" data-act="remsave" style="width:auto">Save</button></div>`); } }
+};
+view.addEventListener("click", async e => {
+  const b = e.target.closest("[data-act]"); if (!b || b.disabled) return; const a = b.dataset.act;
+  if (a === "mep") { st.myP[b.dataset.g] = b.dataset.v; render(); }
+  else if (a === "meback") { st.view = "home"; render(); }
+  else if (a === "gosweep") { st.view = "sweep"; render(); }
+  else if (a === "remsave") { const v = (document.getElementById("remem").value || "").trim(); if (!/@/.test(v)) return; await saveEmail(st.school + "|" + st.teacher, v); const TR = st.tres[st.school + "|" + st.teacher]; TR.noEmail = false; TR.confirm = true; st.msg.remed = "Email saved. Tap the button to send the plan."; st.msg.remedErr = 0; render(); }
+});
 /* ---------- boot ---------- */
 function boot() {
   try { st.V = JSON.parse(localStorage.getItem("nabd.V") || "null"); st.W = JSON.parse(localStorage.getItem("nabd.W") || "null"); st.M = JSON.parse(localStorage.getItem("nabd.M") || "null"); } catch (e) { }
