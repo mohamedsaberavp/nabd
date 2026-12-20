@@ -80,7 +80,7 @@ function applyLoad(k, R, at) {
     const today = new Date(); today.setHours(12);
     const cur = weeks.filter(w => w.start <= today).pop() || weeks[0];
     const classera = cl.filter(r => r[0] && r[1]).map(r => ({ week: r[0], teacher: r[1], periods: num(r[3]), preps: num(r[4]) }));
-    const vlog = log.filter(r => r[0]).map(r => ({ date: r[0], week: r[1], teacher: r[2], subject: r[3], type: r[4], tool: r[5], score: r[6], score5: r[7], strength: r[8], area: r[9], action: r[10], follow: r[11], sent: r[12] }));
+    const vlog = log.filter(r => r[0]).map(r => ({ date: r[0], week: r[1], teacher: r[2], subject: r[3], type: r[4], tool: r[5], score: r[6], score5: r[7], strength: r[8], area: r[9], action: r[10], follow: r[11], sent: r[12], obs: r[13] || "", note: r[14] || "" }));
     const tt = (R.timetable || []).filter(r => r[0] && r[2]).map(r => ({ teacher: r[0], day: r[2], period: String(r[3]), time: r[4] || "", subject: r[5] || "", cls: r[6] || "" }));
     st.data[k] = { loading: false, teachers, weeks, weekMap, rows, current: cur && cur.code, classera, vlog, tt, emailList, pd: R.pd || null, tom: R.tom || [], ranks: (R.extra || {}).ranks || null, auto: (R.extra || {}).auto || null, badges: (R.extra || {}).badges || {}, coords: (R.extra || {}).coords || {}, recips: (R.extra || {}).recips || "", me: (R.extra || {}).me || "",
       opts: { s: opt.map(r => r[0]).filter(Boolean), a: opt.map(r => r[1]).filter(Boolean), p: opt.map(r => r[2]).filter(Boolean) }, at: at || new Date() };
@@ -287,7 +287,7 @@ function autoTool(V) {
 function newVisit(name) {
   const d = st.data[st.school]; const t = d.teachers.find(x => x.name === name);
   st.V = { id: "v" + Date.now(), school: st.school, teacher: name, mode: "inperson", toolId: "ip_en", week: d.current, date: iso(new Date()), period: "", grade: (t.classes || "").split(",")[0].trim(), topic: "", extra: {},
-    data: { ratings: {}, ev: {}, notes: {}, focus: [], pre: {}, voice: [], voiceText: "", debrief: {} }, followUp: dutyIso(st.school, iso(new Date(Date.now() + 14 * 864e5))), plan: null, tracker: { s: "", a: "", p: "" }, step: 0, done: {} };
+    data: { ratings: {}, ev: {}, notes: {}, focus: [], pre: {}, voice: [], voiceText: "", debrief: {} }, followUp: fuIso(st.school, iso(new Date(Date.now() + 14 * 864e5))), plan: null, tracker: { s: "", a: "", p: "" }, step: 0, done: {} };
   autoSession(st.V); autoTool(st.V); st.pdf = null; st.pdfErr = 0; st.msg = {}; st.view = "visit"; save(); render();
 }
 function tool(V) { return TOOLS[V.toolId]; }
@@ -364,7 +364,7 @@ function renderVisit() {
     <div class="card${T.rtl ? " rtl" : ""}"><h2 style="margin-top:0">${T.rtl ? "ملخص جاهز" : "Ready-made feedback"}</h2>
     <p class="small mut">${T.rtl ? "كتبه نبض من تقديراتك والشواهد التي اخترتها. لا حاجة للكتابة؛ عدّل فقط إن أردت." : "Written by Nabd from your ratings and evidence taps. Nothing to type; edit only if you want."}</p>
     ${T.debrief.map(([k, l]) => `<p style="margin:6px 0"><b>${esc(l)}:</b> ${esc(db[k] || "—")}</p>`).join("")}
-    <p class="small">${T.rtl ? "المتابعة" : "Follow-up"}: <b>${esc(nice(V.followUp))}</b> · ${esc(V.extra.duration || "")}</p>
+    <p class="small">${T.rtl ? "المتابعة" : "Follow-up"}: <b>${esc(fuLbl(V.followUp, T.rtl))}</b> · ${esc(V.extra.duration || "")}</p>
     <details><summary class="small">${T.rtl ? "تعديل النصوص" : "Edit the texts"}</summary>${T.debrief.map(([k, l]) => fld(V, "data.debrief." + k, l, "area")).join("")}<div class="sel" style="grid-template-columns:1fr 1fr">${fld(V, "extra.duration", "Observation duration (measured)")}${fld(V, "followUp", "Follow-up date", "date")}</div></details></div>
     <div class="card"><h2 style="margin-top:0">Development plan & tracker</h2>
     ${st.msg.plan ? `<div class="status ${st.msg.planErr ? "err" : ""}">${esc(st.msg.plan)}</div>` : ""}
@@ -756,7 +756,7 @@ function newMeeting(src) {
     visitScore: walk ? (() => { const r = Object.values(src.data.ratings).filter(x => x > 0); return r.length ? Math.round(100 * r.filter(x => x === 3).length / r.length) + "% of look-fors seen" : ""; })() : (sm && sm.mean != null ? sm.mean.toFixed(2) + "/4" + (sm.cells && sm.cells[2] ? " · " + sm.cells[2][1] : "") : ""),
     strengths: walk ? (db.praise || "") : (db.strengths || ""), priorities: walk ? (db.next || "") : (db.priorities || ""),
     startedAt: Date.now(), reflection: [REFLECT[L][0], REFLECT[L][4]], tipsAll: tips, tips: tips.slice(0, 3), actions: acts, actSel: acts.map((_, i) => i), support,
-    followUp: src.followUp || dutyIso(src.school, addDays(iso(new Date()), 14)), sig: null, declined: false, done: {}, actionPlan: (src.tracker && src.tracker.p) || "" };
+    followUp: src.followUp || fuIso(src.school, addDays(iso(new Date()), 14)), sig: null, declined: false, done: {}, actionPlan: (src.tracker && src.tracker.p) || "" };
   st.mpdf = null; st.msg = {}; st.view = "meeting"; save(); render(); window.scrollTo(0, 0);
 }
 function meetingTexts(M) {
@@ -791,7 +791,7 @@ function renderMeeting() {
     <details><summary class="small">${ar ? "توصيات أخرى" : "More tips"}</summary><div class="chips">${more.map(x => chip("mtip", x, M.tips.includes(x))).join("")}</div></details></div>
   <div class="card${ar ? " rtl" : ""}"><h2 style="margin-top:0">${ar ? "الإجراءات المتفق عليها" : "Agreed actions"}</h2>${M.actions.length ? M.actions.map((a, i) => `<button class="chip" style="display:block;width:100%;text-align:start;margin:4px 0;white-space:normal;line-height:1.45" data-act="mact" data-i="${i}" aria-pressed="${M.actSel.includes(i)}">${esc(a.text)} <span class="small">· ${ar ? "قبل" : "by"} ${esc(ar ? a.due : nice(a.due))}</span></button>`).join("") : `<p class="small mut">${ar ? "تُضاف التوصيات المختارة كإجراءات." : "The selected tips are used as the actions."}</p>`}</div>
   <div class="card${ar ? " rtl" : ""}"><h2 style="margin-top:0">${ar ? "الدعم المقدم" : "Support offered"}</h2><div class="chips">${SUPPORT[L].map(x => chip("msup", x, M.support.includes(x))).join("")}</div>
-    <label class="f">${ar ? "موعد المتابعة" : "Follow-up"}: <b>${esc(ar ? M.followUp : nice(M.followUp))}</b></label><div class="chips">${[7, 14, 21].map(n => `<button class="chip" data-act="mfu" data-v="${n}" aria-pressed="${M.followUp === addDays(M.date, n)}">${ar ? ["بعد أسبوع", "بعد أسبوعين", "بعد 3 أسابيع"][n / 7 - 1] : ["1 week", "2 weeks", "3 weeks"][n / 7 - 1]}</button>`).join("")}</div></div>
+    <label class="f">${ar ? "موعد المتابعة" : "Follow-up"}: <b>${esc(fuLbl(M.followUp, ar))}</b></label><div class="chips">${[7, 14, 21].map(n => `<button class="chip" data-act="mfu" data-v="${n}" aria-pressed="${M.followUp === addDays(M.date, n)}">${ar ? ["بعد أسبوع", "بعد أسبوعين", "بعد 3 أسابيع"][n / 7 - 1] : ["1 week", "2 weeks", "3 weeks"][n / 7 - 1]}</button>`).join("")}</div></div>
   <div class="card"><h2 style="margin-top:0">${ar ? "توقيع المعلم" : "Teacher's signature"}</h2><p class="small mut">${ar ? "يوقّع المعلم بإصبعه هنا. توقيعك يُضاف تلقائيًا." : "The teacher signs here with a finger. Your signature is added automatically."}</p>
     ${M.declined ? `<p class="status err">${ar ? "رفض المعلم التوقيع" : "Teacher declined to sign"} · ${new Date().toLocaleString()}</p>` : `<canvas id="sigpad" width="700" height="220" style="width:100%;height:160px;border:2px dashed var(--line);border-radius:12px;background:#fff;touch-action:none"></canvas>`}
     <div class="row" style="gap:8px;margin-top:6px"><button class="chip" data-act="msigclear">${ar ? "مسح" : "Clear"}</button><button class="chip" data-act="mdecl" aria-pressed="${M.declined}">${ar ? "رفض المعلم التوقيع" : "Teacher declined to sign"}</button></div></div>
@@ -824,12 +824,12 @@ function meetingEmail(M) {
   const subject = ar ? `محضر المداولة الإشرافية – ${t.name} – ${M.date}` : `One-to-one meeting record – ${t.en || t.name} – ${nice(M.date)}`;
   const li = a => a.map(x => `<li>${esc(x)}</li>`).join("");
   const html = ar ? `<div dir="rtl" style="font-family:Arial,Tahoma,sans-serif;font-size:15px;color:#16262c"><p>الأستاذ الفاضل/ ${esc(t.name)}،</p><p>السلام عليكم ورحمة الله وبركاته،</p><p>شكرًا لكم على حضور المداولة الإشرافية التي عُقدت بتاريخ ${esc(M.date)} عقب ${esc(M.visitType)} بتاريخ ${esc(M.visitDate)}. نرفق لكم المحضر الموقّع، ويتضمن ما يلي:</p>
-    <p><b>التوصيات والإرشادات:</b></p><ul>${li(M.tips)}</ul><p><b>الإجراءات المتفق عليها:</b></p><ul>${li(tx.acts.map(a => `${a.text} (قبل ${a.due})`))}</ul><p><b>الدعم المقدم:</b> ${esc(tx.support)}</p><p><b>موعد المتابعة:</b> ${esc(M.followUp)}</p>
+    <p><b>التوصيات والإرشادات:</b></p><ul>${li(M.tips)}</ul><p><b>الإجراءات المتفق عليها:</b></p><ul>${li(tx.acts.map(a => `${a.text} (قبل ${a.due})`))}</ul><p><b>الدعم المقدم:</b> ${esc(tx.support)}</p><p><b>موعد المتابعة:</b> ${esc(fuLbl(M.followUp, 1))}</p>
     <p>نثق في قدرتكم على تحقيق ما اتُّفق عليه، ويسعدنا تقديم أي دعم تحتاجونه.</p><p>مع خالص التحية والتقدير،<br>${esc(OBS.ar)}</p></div>`
     : `<div style="font-family:Arial,sans-serif;font-size:15px;color:#16262c"><p>Dear Mr. ${esc(t.en || t.name)},</p><p>Thank you for the one-to-one meeting on ${esc(nice(M.date))} following the ${esc(M.visitType.toLowerCase())} on ${esc(nice(M.visitDate))}. Please find attached the signed meeting record, which includes:</p>
-    <p><b>Tips and recommendations:</b></p><ul>${li(M.tips)}</ul><p><b>Agreed actions:</b></p><ul>${li(tx.acts.map(a => `${a.text} (by ${nice(a.due)})`))}</ul><p><b>Support offered:</b> ${esc(tx.support)}</p><p><b>Follow-up:</b> ${esc(nice(M.followUp))}</p>
+    <p><b>Tips and recommendations:</b></p><ul>${li(M.tips)}</ul><p><b>Agreed actions:</b></p><ul>${li(tx.acts.map(a => `${a.text} (by ${nice(a.due)})`))}</ul><p><b>Support offered:</b> ${esc(tx.support)}</p><p><b>Follow-up:</b> ${esc(fuLbl(M.followUp))}</p>
     <p>I am confident you will achieve what we agreed, and support is available whenever you need it.</p><p>Best regards,<br>${esc(OBS.name)}<br>${esc(OBS.role)}<br>${esc(SCHOOLS[M.school].name)}</p></div>`;
-  return { subject, html, wa: ar ? `الأستاذ الفاضل/ ${t.name}، مرفق محضر المداولة الإشرافية بتاريخ ${M.date}. الإجراءات المتفق عليها: ${tx.actions}. موعد المتابعة: ${M.followUp}. مع التحية، ${OBS.ar}` : `Dear Mr. ${t.en || t.name}, please find attached the one-to-one meeting record from ${nice(M.date)}. Agreed actions: ${tx.actions}. Follow-up: ${nice(M.followUp)}. Regards, ${OBS.name}` };
+  return { subject, html, wa: ar ? `الأستاذ الفاضل/ ${t.name}، مرفق محضر المداولة الإشرافية بتاريخ ${M.date}. الإجراءات المتفق عليها: ${tx.actions}. موعد المتابعة: ${fuLbl(M.followUp, 1)}. مع التحية، ${OBS.ar}` : `Dear Mr. ${t.en || t.name}, please find attached the one-to-one meeting record from ${nice(M.date)}. Agreed actions: ${tx.actions}. Follow-up: ${fuLbl(M.followUp)}. Regards, ${OBS.name}` };
 }
 async function saveMeeting(M, via) {
   const t = teacherOf(M); const tx = meetingTexts(M);
@@ -951,22 +951,22 @@ async function makePlan(quiet) {
   const low = rated.slice().sort((a, b) => a.v - b.v)[0], high = rated.slice().sort((a, b) => b.v - a.v)[0];
   const tl = THEMES[map[low.k]] || THEMES.strategies, th = THEMES[map[high.k]] || THEMES.strategies;
   const area = pickFrom(d.opts.a, tl.area), strength = pickFrom(d.opts.s, th.strength), action = pickFrom(d.opts.p, tl.action);
-  const fdays = low.v <= 1 ? 7 : 14; V.followUp = dutyIso(V.school, iso(new Date(Date.now() + fdays * 864e5)));
-  const goal = `By ${nice(V.followUp)}, show consistent practice in "${low.title}" so that it is observed at ${T.kind === "rubric" ? "level 3 or above" : "C (consistent) or S (strong)"} in the follow-up visit.`;
+  const fdays = low.v <= 1 ? 7 : 14; V.followUp = fuIso(V.school, iso(new Date(Date.now() + fdays * 864e5)));
+  const goal = !V.followUp ? `After the final exams, show consistent practice in "${low.title}" so that it is observed at ${T.kind === "rubric" ? "level 3 or above" : "C (consistent) or S (strong)"} in the next visit.` : `By ${nice(V.followUp)}, show consistent practice in "${low.title}" so that it is observed at ${T.kind === "rubric" ? "level 3 or above" : "C (consistent) or S (strong)"} in the follow-up visit.`;
   const ar = /arab/i.test(t.lang || "");
   const lowAr = low.title, hiAr = high.title;
   const body = ar
-    ? `الأستاذ الفاضل/ ${t.name}، السلام عليكم ورحمة الله وبركاته،\nشكرًا لاستقبالكم الزيارة الصفية بتاريخ ${V.date}. مرفق تقرير الزيارة. من أبرز نقاط القوة التي لاحظتها: ${hiAr}${strength ? " (" + strength + ")" : ""}.\nأولوية التطوير المقترحة: ${lowAr}${area ? " (" + area + ")" : ""}. أرفقت لكم خطة تطوير مهني من ثلاث خطوات، وستكون المتابعة بتاريخ ${V.followUp}. يسعدني تقديم أي دعم تحتاجونه.\nمع خالص التحية والتقدير،\n${OBS.ar}`
-    : `Dear Mr. ${t.en || t.name},\nThank you for welcoming me to your class on ${nice(V.date)}. The visit report is attached. A clear strength I observed was "${high.title}"${strength ? " (" + strength + ")" : ""}.\nThe priority for your development is "${low.title}"${area ? " (" + area + ")" : ""}. Below is a three-step development plan; I will follow up on ${nice(V.followUp)}. Please let me know if you need any support.\nBest regards,\n${OBS.name}, ${OBS.role}`;
+    ? `الأستاذ الفاضل/ ${t.name}، السلام عليكم ورحمة الله وبركاته،\nشكرًا لاستقبالكم الزيارة الصفية بتاريخ ${V.date}. مرفق تقرير الزيارة. من أبرز نقاط القوة التي لاحظتها: ${hiAr}${strength ? " (" + strength + ")" : ""}.\nأولوية التطوير المقترحة: ${lowAr}${area ? " (" + area + ")" : ""}. أرفقت لكم خطة تطوير مهني من ثلاث خطوات${V.followUp ? `، وستكون المتابعة بتاريخ ${V.followUp}` : "، ونظرًا لقرب الاختبارات النهائية فلن تكون هناك زيارة متابعة في هذا الفصل"}. يسعدني تقديم أي دعم تحتاجونه.\nمع خالص التحية والتقدير،\n${OBS.ar}`
+    : `Dear Mr. ${t.en || t.name},\nThank you for welcoming me to your class on ${nice(V.date)}. The visit report is attached. A clear strength I observed was "${high.title}"${strength ? " (" + strength + ")" : ""}.\nThe priority for your development is "${low.title}"${area ? " (" + area + ")" : ""}. Below is a three-step development plan; ${V.followUp ? `I will follow up on ${nice(V.followUp)}.` : "as the final exams are close, there is no follow-up visit this semester."} Please let me know if you need any support.\nBest regards,\n${OBS.name}, ${OBS.role}`;
   const wa = ar
-    ? `الأستاذ الفاضل/ ${t.name}، مرفق تقرير الزيارة الصفية (${V.date}) وخطة التطوير. نقطة القوة: ${hiAr}. أولوية التطوير: ${lowAr}. المتابعة: ${V.followUp}. ${OBS.ar}`
-    : `Dear Mr. ${t.en || t.name}, attached is your classroom visit report (${nice(V.date)}) and development plan. Strength: ${high.title}. Priority: ${low.title}. Follow-up: ${nice(V.followUp)}. ${OBS.name}, ${OBS.role}`;
+    ? `الأستاذ الفاضل/ ${t.name}، مرفق تقرير الزيارة الصفية (${V.date}) وخطة التطوير. نقطة القوة: ${hiAr}. أولوية التطوير: ${lowAr}. ${V.followUp ? `المتابعة: ${V.followUp}. ` : ""}${OBS.ar}`
+    : `Dear Mr. ${t.en || t.name}, attached is your classroom visit report (${nice(V.date)}) and development plan. Strength: ${high.title}. Priority: ${low.title}. ${V.followUp ? `Follow-up: ${nice(V.followUp)}. ` : ""}${OBS.name}, ${OBS.role}`;
   const rtlT = !!T.rtl; const thK = map[low.k];
   const actsAr = [[THEME_AR[thK] || THEME_AR.strategies, "الأسبوعان 1–2", "المعلم", "خطط الدروس وعينات من أعمال الطلاب"],
     ["حضور حصة لزميل متميز في هذا المؤشر وتطبيق أسلوب واحد منه", "الأسبوع 2", "منسق المادة", "تأمل مكتوب قصير بعد الزيارة"],
-    ["زيارة متابعة للتحقق من التحسن في المؤشر", nice(V.followUp), "المدير الأكاديمي", "تقرير زيارة المتابعة"]];
-  const goalAr = `بحلول ${V.followUp}، إظهار ممارسة متسقة في «${low.title}» بحيث تُلاحظ بمستوى 3 (فعال) فأعلى في زيارة المتابعة.`;
-  V.plan = { goal: rtlT ? goalAr : goal, actions: (rtlT ? actsAr : tl.acts).map(([action, timeline, support, evidence]) => ({ action, timeline, support, evidence })),
+    ["زيارة متابعة للتحقق من التحسن في المؤشر", nice(V.followUp), "المدير الأكاديمي", "تقرير زيارة المتابعة"]].filter(r => V.followUp || !/متابعة/.test(r[0]));
+  const goalAr = !V.followUp ? `بعد الاختبارات النهائية، إظهار ممارسة متسقة في «${low.title}» بحيث تُلاحظ بمستوى 3 (فعال) فأعلى في الزيارة القادمة.` : `بحلول ${V.followUp}، إظهار ممارسة متسقة في «${low.title}» بحيث تُلاحظ بمستوى 3 (فعال) فأعلى في زيارة المتابعة.`;
+  V.plan = { goal: rtlT ? goalAr : goal, actions: (rtlT ? actsAr : tl.acts.filter(r => V.followUp || !/follow-up/i.test(r[0]))).map(([action, timeline, support, evidence]) => ({ action, timeline, support, evidence })),
     emailSubject: ar ? `تقرير الزيارة الصفية وخطة التطوير – ${V.date}` : `Classroom visit report and development plan – ${nice(V.date)}`,
     emailBody: body, whatsapp: wa };
   V.tracker = { s: strength, a: area, p: action };
@@ -1466,7 +1466,7 @@ view.addEventListener("click", async e => {
     else if (a === "mclose") { st.M = null; st.view = "home"; st.msg = {}; save(); render(); }
     else if (a === "mref" || a === "mtip" || a === "msup") { const M = st.M; const arr = a === "mref" ? M.reflection : a === "mtip" ? M.tips : M.support; const v = b.dataset.v; const i = arr.indexOf(v); i < 0 ? arr.push(v) : arr.splice(i, 1); save(); render(); }
     else if (a === "mact") { const M = st.M; const i = +b.dataset.i; const k = M.actSel.indexOf(i); k < 0 ? M.actSel.push(i) : M.actSel.splice(k, 1); M.actSel.sort(); save(); render(); }
-    else if (a === "mfu") { st.M.followUp = dutyIso(st.M.school, addDays(st.M.date, +b.dataset.v)); save(); render(); }
+    else if (a === "mfu") { st.M.followUp = fuIso(st.M.school, addDays(st.M.date, +b.dataset.v)); save(); render(); }
     else if (a === "msigclear") { st.M.sig = null; st.M.declined = false; save(); render(); }
     else if (a === "mdecl") { st.M.declined = !st.M.declined; if (st.M.declined) st.M.sig = null; save(); render(); }
     else if (a === "mfinish") { const M = st.M;
@@ -1797,7 +1797,7 @@ function renderFollow() {
       <textarea data-fb="items.${i}.note" placeholder="What you saw (optional)"${dir(it.note)}>${esc(it.note || "")}</textarea></div>`).join("") || `<p class="mut">No earlier visit found for this teacher. Add the areas you want to check.</p>`}
     <div class="row" style="gap:6px;flex-wrap:nowrap;margin-top:8px"><input id="fadd" placeholder="Add an area to check"><button class="chip" data-act="fadd">Add</button></div></div>
   <div class="card"><h2 style="margin-top:0">Result</h2><div class="kpis"><div class="kpi"><b style="color:var(--ok)">${ok}</b><span>Improved</span></div><div class="kpi"><b>${part}</b><span>Partly</span></div><div class="kpi"><b style="color:var(--bad)">${F.items.filter(i => i.st === "no").length}</b><span>Not yet</span></div></div>
-    <label class="f">Another follow-up?</label><div class="chips">${[["", "No"], [7, "In 1 week"], [14, "In 2 weeks"]].map(([v, l]) => `<button class="chip" data-act="ffu" data-v="${v}" aria-pressed="${v === "" ? !F.followUp : F.followUp === dutyIso(F.school, addDays(F.date, v))}">${l}</button>`).join("")}</div>
+    <label class="f">Another follow-up?</label><div class="chips">${[["", "No"], [7, "In 1 week"], [14, "In 2 weeks"]].map(([v, l]) => `<button class="chip" data-act="ffu" data-v="${v}" aria-pressed="${v === "" ? !F.followUp : F.followUp === fuIso(F.school, addDays(F.date, v)) && !!F.followUp}">${l}</button>`).join("")}</div>
     <label class="f" for="fnext">${ar ? "Next step (Arabic, sent to the teacher)" : "Next step (sent to the teacher)"}</label><textarea id="fnext" data-fb="next"${dir(F.next)}>${esc(F.next || "")}</textarea></div>
   <div class="card"><h2 style="margin-top:0">Save & send</h2>${emailField(F, t, "fem")}
     <div class="btns"><button class="btn green" data-act="fsave"${rated && !F.done.tracker ? "" : " disabled"}>${F.done.tracker ? "Saved & emailed ✓" : "Save to tracker + email the teacher"}</button></div>
@@ -1872,7 +1872,7 @@ view.addEventListener("click", async e => {
     else if (a === "fsess") { const F = st.F; const x = sessions(F)[+b.dataset.i]; if (x) { useSession(F, x); save21(); render(); } }
     else if (a === "fst") { const it = st.F.items[+b.dataset.i]; it.st = it.st === b.dataset.v ? null : b.dataset.v; save21(); render(); }
     else if (a === "fadd") { const v = ($("#fadd").value || "").trim(); if (v) { st.F.items.push({ t: v, src: "Added today", st: null, note: "" }); save21(); render(); } }
-    else if (a === "ffu") { const F = st.F; F.followUp = b.dataset.v ? dutyIso(F.school, addDays(F.date, +b.dataset.v)) : ""; save21(); render(); }
+    else if (a === "ffu") { const F = st.F; F.followUp = b.dataset.v ? fuIso(F.school, addDays(F.date, +b.dataset.v)) : ""; save21(); render(); }
     else if (a === "fpeer") { const F = st.F; openPeer(F.school, F.teacher, F.items.filter(i => i.st === "no" || i.st === "part").map(i => i.t), "follow"); }
     else if (a === "fsave") {
       const F = st.F; const t = teacherOf(F); const key = F.school + "|" + F.teacher; const to = st.emails[key] || t.email || "";
@@ -2152,7 +2152,7 @@ view.addEventListener("click", async e => {
 
 
 /* ---------- update 24: server version check, SSE department, sweep reminder, academic calendar, faster "His day", Academic Director profile ---------- */
-const APP_VER = 24;
+const APP_VER = 25;
 DEPTS.unshift(["Social Studies (English)", "الدراسات الاجتماعية (إنجليزي)", /\bsse\b|social\s*studies\s*(e\b|\(?\s*english|[–-]\s*english)/i]);
 const SWEEP_DAY = { amjad: "Tue", nahda: "Thu" };
 /* MSC academic calendar 2026–2027 (dates as printed in the calendar) */
@@ -2333,6 +2333,158 @@ view.addEventListener("click", async e => {
   else if (a === "gosweep") { st.view = "sweep"; render(); }
   else if (a === "remsave") { const v = (document.getElementById("remem").value || "").trim(); if (!/@/.test(v)) return; await saveEmail(st.school + "|" + st.teacher, v); const TR = st.tres[st.school + "|" + st.teacher]; TR.noEmail = false; TR.confirm = true; st.msg.remed = "Email saved. Tap the button to send the plan."; st.msg.remedErr = 0; render(); }
 });
+/* ---------- update 25: tap any card for its details · no visits or follow-ups in the final-exam weeks ---------- */
+/* Final exams: weeks 18–19 of semester 1 and the last two weeks of semester 2. A follow-up that would fall
+   between the start of the exams and the start of the next semester is not set at all. */
+const FU_STOP = [["2026-12-26", "2027-01-16"], ["2027-06-13", "2027-08-31"]];
+const EXAMS = [["2026-12-26", "2027-01-07", "Sun 27 Dec – Thu 7 Jan", "Sun 17 Jan"], ["2027-06-13", "2027-06-24", "Sun 13 – Thu 24 Jun", "the next school year"]];
+function fuStop(s) { s = String(s || "").slice(0, 10); return !!s && FU_STOP.some(r => s >= r[0] && s <= r[1]); }
+function fuIso(school, isoD) { const r = dutyIso(school, isoD); return fuStop(r) ? "" : r; }
+function fuLbl(v, ar) { return v ? (ar ? v : nice(v)) : (ar ? "لا توجد متابعة – الاختبارات النهائية" : "None – final exams"); }
+const examNow = s => EXAMS.find(r => s >= r[0] && s <= r[1]);
+
+/* follow-ups already set for the exam weeks are dropped */
+const _loadVisits25 = loadVisits;
+loadVisits = async function () {
+  await _loadVisits25(); let ch = 0;
+  (st.visits || []).forEach(v => { if (v.followUp && !v.followDone && fuStop(v.followUp)) { v.fuStopped = v.followUp; v.followUp = ""; ch = 1; } });
+  if (ch && /home|history|profile|now/.test(st.view)) render();
+};
+/* no new visits, walkthroughs or follow-ups while the exams run */
+document.addEventListener("click", e => {
+  const b = e.target.closest("[data-act]"); if (!b || !view.contains(b)) return;
+  if (!/^(startvisit2?|startwalk2?|startfollow)$/.test(b.dataset.act)) return;
+  const x = examNow(todayIso()); if (!x) return;
+  e.stopPropagation(); e.preventDefault();
+  toast(`📝 Final exams (${x[2]}): no class visits, walkthroughs or follow-ups. They start again on ${x[3]}.`);
+}, true);
+
+/* ---------- details sheet ---------- */
+(function () { const c = document.createElement("style"); c.textContent = `
+#sheet25{position:fixed;inset:0;z-index:120}
+#sheet25 .sh25bg{position:absolute;inset:0;background:#0008}
+#sheet25 .sh25{position:absolute;left:0;right:0;bottom:0;margin:0 auto;max-width:680px;max-height:86vh;overflow:auto;background:var(--bg);color:var(--ink);border-radius:22px 22px 0 0;padding:16px 16px calc(18px + env(safe-area-inset-bottom));box-shadow:0 -8px 30px #0005}
+#sheet25 .item{cursor:pointer}
+#sheet25 .fd{padding:9px 0;border-bottom:1px solid var(--line)}#sheet25 .fd:last-child{border-bottom:0}
+#sheet25 .fd div:last-child{white-space:pre-wrap;word-break:break-word}
+.kpi[data-kd25]{position:relative;cursor:pointer}.kpi[data-kd25]::after{content:"›";position:absolute;right:12px;top:8px;font-weight:800;opacity:.55}
+[data-vh25]{cursor:pointer}`; document.head.appendChild(c); })();
+const SH = { list: [], back: null };
+function sheet(title, html, back) {
+  let el = document.getElementById("sheet25");
+  if (!el) { el = document.createElement("div"); el.id = "sheet25"; document.body.appendChild(el); el.addEventListener("click", sheetClick); }
+  SH.back = back || null;
+  el.innerHTML = `<div class="sh25bg" data-x25="1"></div><div class="sh25" role="dialog" aria-modal="true"><div class="row" style="justify-content:space-between;align-items:center;gap:8px;flex-wrap:nowrap">${back ? `<button class="chip" data-back25="1">← Back</button>` : ""}<h2 style="margin:0;flex:1;min-width:0;font-size:19px">${title}</h2><button class="chip" data-x25="1" aria-label="Close">✕</button></div><div style="margin-top:10px">${html}</div></div>`;
+  document.body.style.overflow = "hidden";
+}
+function closeSheet() { const el = document.getElementById("sheet25"); if (el) el.remove(); document.body.style.overflow = ""; }
+document.addEventListener("keydown", e => { if (e.key === "Escape") closeSheet(); });
+function sheetClick(e) {
+  if (e.target.closest("[data-x25]")) return closeSheet();
+  if (e.target.closest("[data-back25]")) { if (SH.back) SH.back(); return; }
+  const t = e.target.closest("[data-t25]");
+  if (t) { closeSheet(); if (t.dataset.k25 && t.dataset.k25 !== st.school) { st.school = t.dataset.k25; header(); } st.teacher = t.dataset.t25; st.view = "profile"; st.msg = {}; render(); window.scrollTo(0, 0); return; }
+  const i = e.target.closest("[data-i25]"); if (i) { const it = SH.list[+i.dataset.i25]; if (it && it.open) it.open(SH.reopen); }
+}
+function listSheet(title, items, empty, intro) {
+  const reopen = () => listSheet(title, items, empty, intro);
+  SH.list = items; SH.reopen = reopen;
+  const body = (intro || "") + (items.filter(x => !x.head).length ? items.map((x, i) => x.head ? `<h3 style="margin:14px 0 4px">${x.head}</h3>` :
+    `<div class="item" ${x.t ? `data-t25="${esc(x.t)}"${x.k ? ` data-k25="${x.k}"` : ""}` : `data-i25="${i}"`}><div style="min-width:0">${x.left}</div><div style="text-align:right;flex-shrink:0">${x.right || ""}</div></div>`).join("") : `<p class="mut">${empty || "Nothing recorded yet."}</p>`);
+  sheet(title, body, null);
+}
+const ld = x => { const s = String(x || "").trim(); if (/^\d{4}-\d\d-\d\d/.test(s)) return s.slice(0, 10); const m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/); if (m) return m[3] + "-" + m[2].padStart(2, "0") + "-" + m[1].padStart(2, "0"); const d = new Date(s); return isNaN(d) ? "" : iso(d); };
+const pv25 = x => x == null ? "" : x > 1 ? String(+x.toFixed(2)) : pct(x);
+const dShow = x => nice(ld(x)) || String(x || "");
+const TYPE_IC = t => /Class visit/.test(t) ? "🏫" : /Walkthrough/.test(t) ? "🚶" : /Follow-up/.test(t) ? "🎯" : /Appreciation/.test(t) ? "🌟" : /Warning/.test(t) ? "⚠️" : /Teacher of the Month/.test(t) ? "🏆" : /Remedial/.test(t) ? "📚" : /Peer/.test(t) ? "🤝" : "📝";
+function logItems(list, showT) {
+  return list.map(o => { const v = o.v || o, k = o.k; const sub = [v.tool, v.area || v.action].filter(Boolean).map(x => String(x).slice(0, 90)).join(" · ");
+    return { left: `<b>${TYPE_IC(v.type)} ${esc(v.type)}${showT ? ` · <span${dir(v.teacher)}>${esc(v.teacher)}</span>` : ""}</b>${k && showT ? ` <span class="small mut">${esc(SCHOOLS[k].short)}</span>` : ""}<div class="small mut"${dir(sub)}>${esc(sub)}</div>`,
+      right: `<span class="tag">${esc(dShow(v.date))}</span>${v.score5 || v.score ? `<div class="small">${esc(v.score5 ? v.score5 + "/5" : String(v.score).slice(0, 26))}</div>` : ""}`, open: back => logDetail(v, back, k) }; });
+}
+function fields(F) { return F.filter(x => x[1] != null && String(x[1]).trim() !== "").map(([l, v]) => `<div class="fd"><div class="small mut">${esc(l)}</div><div${dir(String(v))}>${esc(String(v))}</div></div>`).join(""); }
+function logDetail(v, back, k) {
+  const notice = /Appreciation|Warning|Teacher of the Month/.test(v.type), fol = /Follow-up/.test(v.type);
+  const body = fields([["Date", dShow(v.date)], ["Week", v.week], ["Teacher", v.teacher], ["Subject", v.subject], [notice ? "Message" : "Tool", v.tool], ["Result", v.score], ["Score (1–5)", v.score5],
+    [fol ? "Improved" : "Strength", v.strength], [fol ? "Not improved yet" : "Area to improve", v.area], [notice ? "Reasons" : "Action / next step", v.action], ["Follow-up date", v.follow ? dShow(v.follow) : ""],
+    ["Sent via", v.sent], ["Observer", v.obs], ["Notes", v.note]]) +
+    (st.view !== "profile" || st.teacher !== v.teacher ? `<div class="btns"><button class="btn alt" data-t25="${esc(v.teacher)}" data-k25="${k || st.school}">Open his profile</button></div>` : "");
+  sheet(`${TYPE_IC(v.type)} ${esc(v.type)} · ${esc(dShow(v.date))}`, body, back);
+}
+function tItems(arr, k) {
+  return arr.map(s => ({ t: s.t.name, k, left: `<b${dir(s.t.name)}>${esc(s.t.name)}</b><div class="small mut">${esc(s.t.subject)} · ${esc(s.t.stage)}${s.visits ? ` · ${s.visits} visit${s.visits > 1 ? "s" : ""}` : ""}${s.walks ? ` · ${s.walks} walkthrough${s.walks > 1 ? "s" : ""}` : ""}</div>`,
+    right: `<span class="pct">${pct(s.avg)}<span class="g g${grade(s.avg)}">${s.avg == null ? "–" : grade(s.avg)}</span></span>` }));
+}
+function rowDetail(r, back) {
+  sheet(`📊 ${esc(r.week)} · ${pct(r.overall)}`, fields([["Week", r.week], ["Overall", pct(r.overall) + (r.overall != null ? " (grade " + grade(r.overall) + ")" : "")], ["Rating", r.rating], ["Weekly checklist", pv25(r.checklist)],
+    ["Class observation", pv25(r.obs)], ["Lesson plans", pv25(r.lp)], ["Class visits", r.visits || ""], ["Walkthroughs", r.walks || ""], ["Strength", r.strength], ["Area to improve", r.area], ["Action", r.action]]), back);
+}
+const TYPES25 = { visits: /^Class visit$/, walks: /^(Walkthrough|Follow-up)$/, follow: /^Follow-up$/, appr: /Appreciation|Teacher of the Month/, warn: /^Warning$/, rem: /Remedial/, peer: /Peer/ };
+const TNAME25 = { visits: "🏫 Class visits", walks: "🚶 Walkthroughs", follow: "🎯 Follow-ups", appr: "🌟 Appreciations", warn: "⚠️ Warnings", rem: "📚 Remedial plans", peer: "🤝 Peer visits" };
+function kpiDetail(key) {
+  const k = st.school, d = st.data[k];
+  if (st.view === "me") {
+    const P = st.myP || { p: "month", k: "both" }; const [from, to] = myRange(P.p); const ks = P.k === "both" ? ["amjad", "nahda"] : [P.k];
+    const miss = ks.filter(x => !(st.data[x] || {}).vlog); const list = [];
+    ks.forEach(x => ((st.data[x] || {}).vlog || []).forEach(v => { const dd = ld(v.date); if (TYPES25[key] && TYPES25[key].test(v.type) && dd >= from && dd <= to) list.push({ v, k: x, dd }); }));
+    list.sort((a, b) => a.dd < b.dd ? 1 : -1);
+    return listSheet(`${TNAME25[key]} · ${esc(nice(from))} – ${esc(nice(to))}`, logItems(list, true), "Nothing in the Visit Log for this period.", miss.length ? `<p class="small mut">Open ${miss.map(x => SCHOOLS[x].short).join(" and ")} once so its Visit Log is read.</p>` : "");
+  }
+  if (!d || !d.teachers) return;
+  if (st.view === "home") {
+    const P = st.period[k] || {}; const lab = P.week === "all" ? P.month : P.week;
+    const ss = stats(d).sort((a, b) => (b.avg ?? -1) - (a.avg ?? -1)); const ev = ss.filter(s => s.avg != null);
+    if (key === "eval") { const no = ss.filter(s => s.avg == null); return listSheet(`Teachers evaluated · ${esc(lab)}`, [{ head: `Evaluated (${ev.length})` }, ...tItems(ev, k)].concat(no.length ? [{ head: `Not evaluated yet (${no.length})` }, ...tItems(no, k)] : []), "No teacher evaluated yet."); }
+    if (key === "avg") { const g = x => ev.filter(s => grade(s.avg) === x).length;
+      return listSheet(`Average overall · ${esc(lab)}`, tItems(ss, k), "", `<div class="kpis">${["A", "B", "C", "D"].map(x => `<div class="kpi"><b>${g(x)}</b><span>Grade ${x}</span></div>`).join("")}</div><p class="small mut">A 90%+ · B 80%+ · C 70%+ · D below 70%. Tap a teacher for his profile.</p>`); }
+    if (key === "gA") return listSheet(`Grade A teachers · ${esc(lab)}`, tItems(ev.filter(s => grade(s.avg) === "A"), k), "No teacher at grade A in this period.", `<p class="small mut">90% or more overall. Tap a teacher for his profile.</p>`);
+    if (key === "gCD") return listSheet(`Grade C / D teachers · ${esc(lab)}`, tItems(ev.filter(s => /C|D/.test(grade(s.avg))).reverse(), k), "No teacher at grade C or D in this period.", `<p class="small mut">Below 80% overall, lowest first. Tap a teacher for his profile.</p>`);
+    if (key === "visits" || key === "walks") {
+      const ent = d.vlog.filter(v => TYPES25[key].test(v.type) && inPeriod(d, v.week)).slice().reverse().map(v => ({ v, k }));
+      const by = ss.filter(s => key === "visits" ? s.visits : s.walks).sort((a, b) => key === "visits" ? b.visits - a.visits : b.walks - a.walks);
+      return listSheet(`${TNAME25[key]} · ${esc(lab)}`, (ent.length ? [{ head: `In the Visit Log (${ent.length})` }, ...logItems(ent, true)] : []).concat(by.length ? [{ head: "By teacher" }, ...tItems(by, k)] : []), "None recorded in this period.");
+    }
+  }
+  if (st.view === "profile") {
+    const t = d.teachers.find(x => x.name === st.teacher); if (!t) return;
+    const logs = d.vlog.filter(v => v.teacher === t.name).slice().reverse();
+    if (key === "weeks") { const rows = d.rows.filter(r => r.teacher === t.name).slice().reverse();
+      return listSheet(`📊 Weekly results · <span${dir(t.name)}>${esc(t.name)}</span>`, rows.map(r => ({ left: `<b>${esc(r.week)}</b><div class="small mut">${[r.rating, r.checklist != null ? "checklist " + pv25(r.checklist) : "", r.obs != null ? "observation " + pv25(r.obs) : "", r.lp != null ? "plans " + pv25(r.lp) : ""].filter(Boolean).map(esc).join(" · ")}</div>`,
+        right: `<span class="pct">${pct(r.overall)}<span class="g g${grade(r.overall)}">${r.overall == null ? "–" : grade(r.overall)}</span></span>`, open: back => rowDetail(r, back) })), "No weekly results yet."); }
+    if (key === "classera") { const cl = d.classera.filter(c => c.teacher === t.name).sort((a, b) => a.week < b.week ? 1 : -1);
+      return listSheet(`📘 Classera lesson prep · <span${dir(t.name)}>${esc(t.name)}</span>`, cl.map(c => ({ left: `<b>${esc(c.week)}</b><div class="small mut">${c.preps == null ? "–" : c.preps} of ${c.periods == null ? "–" : c.periods} lessons prepared</div>`, right: `<span class="pct">${c.periods ? pct(c.preps / c.periods) : "–"}</span>` })), "No Classera data for him yet.", `<p class="small mut">From the tracker's Classera Data tab. It only changes when a new Classera import is done.</p>`); }
+    if (key === "res") { const c = [...view.querySelectorAll(".card")].find(x => /Students' results/.test((x.querySelector("h2") || {}).textContent || "")); if (c) { c.scrollIntoView({ behavior: "smooth", block: "start" }); const b = c.querySelector('[data-act="tres"]'); if (b) b.click(); } return; }
+    if (TYPES25[key]) { const list = logs.filter(v => TYPES25[key].test(v.type));
+      if (list.length === 1) return logDetail(list[0], null, k);
+      return listSheet(`${TNAME25[key]} · <span${dir(t.name)}>${esc(t.name)}</span>`, logItems(list, false), "None recorded for him yet."); }
+  }
+}
+const KD25 = {
+  home: [[/^Teachers evaluated/, "eval"], [/^Average overall/, "avg"], [/^Grade A$/, "gA"], [/^Grade C/, "gCD"], [/^Class visits$/, "visits"], [/^Walkthroughs$/, "walks"]],
+  profile: [[/^Latest week overall/, "weeks"], [/^Classera lesson prep/, "classera"], [/^Class visits$/, "visits"], [/^Walkthroughs$/, "walks"], [/^Appreciations$/, "appr"], [/^Warnings$/, "warn"], [/^Student results/, "res"]],
+  me: [[/^Class visits$/, "visits"], [/^Walkthroughs$/, "walks"], [/^Follow-ups$/, "follow"], [/^Appreciations$/, "appr"], [/^Warnings$/, "warn"], [/^Remedial plans$/, "rem"], [/^Peer visits$/, "peer"]]
+};
+function tag25() {
+  const map = KD25[st.view];
+  if (map) view.querySelectorAll(".kpi").forEach(el => { if (el.dataset.act || el.dataset.kd25) return; const l = ((el.querySelector("span") || {}).textContent || "").trim(); const m = map.find(x => x[0].test(l)); if (m) { el.dataset.kd25 = m[1]; el.setAttribute("role", "button"); el.setAttribute("tabindex", "0"); } });
+  if (st.view === "profile") { const c = [...view.querySelectorAll(".card")].find(x => ((x.querySelector("h2") || {}).textContent || "").trim() === "Visit history"); if (c) c.querySelectorAll(".item").forEach((it, i) => { it.dataset.vh25 = i; }); }
+}
+function exam25() {
+  const t = todayIso(), x = examNow(t);
+  if (x && /^(home|now|teachers|profile)$/.test(st.view) && !document.getElementById("exam25")) view.insertAdjacentHTML("afterbegin", `<div class="status" id="exam25" style="margin-bottom:10px">📝 <b>Final exams</b> · ${x[2]}<br><span class="small">No class visits, walkthroughs or follow-ups until ${x[3]}.</span></div>`);
+  if (st.view !== "home") return;
+  const cards = [...view.querySelectorAll(".card")], h = c => ((c.querySelector("h2") || {}).textContent || "").trim();
+  if (x) cards.forEach(c => { if (/^(Follow-ups due|Not visited in)/.test(h(c))) c.remove(); });
+  else if (fuStop(addDays(t, 7))) { const c = cards.find(c => /^Follow-ups due/.test(h(c))); if (c && !c.querySelector(".pre25")) c.insertAdjacentHTML("beforeend", `<p class="small mut pre25">🛑 Visits from this week get no follow-up – the final exams start next week.</p>`); }
+}
+view.addEventListener("click", e => {
+  const k = e.target.closest("[data-kd25]"); if (k) { kpiDetail(k.dataset.kd25); return; }
+  const h = e.target.closest("[data-vh25]"); if (h && !e.target.closest("button")) { const d = st.data[st.school]; const logs = d.vlog.filter(v => v.teacher === st.teacher).slice().reverse(); SH.list = logItems(logs, false); const v = logs[+h.dataset.vh25]; if (v) logDetail(v, null, st.school); }
+});
+view.addEventListener("keydown", e => { if ((e.key === "Enter" || e.key === " ") && e.target.dataset && e.target.dataset.kd25) { e.preventDefault(); kpiDetail(e.target.dataset.kd25); } });
+const _afterRender25 = afterRender;
+afterRender = function () { _afterRender25(); try { tag25(); exam25(); } catch (e) { console.error(e); } };
+
 /* ---------- boot ---------- */
 function boot() {
   try { st.V = JSON.parse(localStorage.getItem("nabd.V") || "null"); st.W = JSON.parse(localStorage.getItem("nabd.W") || "null"); st.M = JSON.parse(localStorage.getItem("nabd.M") || "null"); } catch (e) { }
